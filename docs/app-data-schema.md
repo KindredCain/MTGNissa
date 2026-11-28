@@ -44,7 +44,7 @@ operation_log
   └── 0..1 operation_deck_detail
 ```
 
-共 8 张表。不创建用户资料表、缓存统计表、卡组具体印刷版本表或每日日志汇总表；封面只在 `deck` 保存逻辑卡 ID，具体印刷仍实时选择，其他项目也都是配置项或可从当前数据计算出的派生结果。
+共 8 张表。不创建用户资料表、独立缓存统计表、卡组具体印刷版本表或每日日志汇总表；封面只在 `deck` 保存逻辑卡 ID，具体印刷仍实时选择。
 
 ## 4. 表结构
 
@@ -109,10 +109,15 @@ operation_log
 | `name` | `VARCHAR(255)` | 卡组名称；不要求唯一。 |
 | `source_text` | `LONGTEXT` | 后端根据当前已保存的卡组名称和四个真实分区重新生成的标准卡组代码；不保存代码输入框中的原始导入文本。 |
 | `cover_oracle_id` | `CHAR(36) NULL` | 用户选作卡组封面的逻辑卡 ID；只保存逻辑卡，不保存具体印刷版本。未配置封面时为 `NULL`。 |
+| `commander_count`、`mainboard_count`、`sideboard_count`、`maybeboard_count` | `BIGINT UNSIGNED` | 各分区的 `quantity` 合计，空分区为 0；不是不同卡牌数或明细行数。 |
+| `counted_total` | `BIGINT UNSIGNED` | 指挥官、主牌、备牌张数之和，不包含备选。 |
+| `color_w_count`、`color_u_count`、`color_b_count`、`color_r_count`、`color_g_count`、`color_c_count` | `BIGINT UNSIGNED` | 指挥官及主牌按牌张数计权的颜色分布，计算规则见 API 契约。 |
 | `created_at` | `DATETIME(6)` | 创建时间。 |
 | `updated_at` | `DATETIME(6)` | 名称或内容最近修改时间。 |
 
 索引：`(updated_at, id)`。卡组列表支持对 `deck.name` 执行去除首尾空白后、不区分大小写的模糊包含查询。不为名称增加索引：卡组数据量较小，而且前置通配符包含匹配不能直接利用普通 B-tree 名称索引。
+
+列表统计由 Service 在实际修改卡组时计算，与定义及明细在同一 App DB 事务写入；新建为全零，复制沿用源统计。规范化后的卡组定义未变化时，不更新统计。
 
 保存流程接收前端提交的卡组名称、`cover_printing_uuid` 和四个真实分区；封面及分区卡牌都通过 `printing_uuid` 解析并校验对应 `oracle_id`。只要存在无效标识、缺少逻辑身份、数量非法、指挥官资格不符或封面逻辑卡不属于本次卡组内容，就返回错误，且不修改 `deck`、`deck_card` 或操作日志。后端校验成功后根据名称和真实分区生成标准 `source_text`，把封面解析结果保存到 `cover_oracle_id`，再在同一事务中更新卡组、替换明细并写一条“修改卡组”日志。
 
@@ -208,7 +213,7 @@ options 从 App DB 取得涉及的系列、语言代码，显示信息及选项�
 
 按 `oracle_id` 汇总收藏两列之和得到实际拥有量。计算当前卡组数量和所有卡组编辑总数时，只汇总 `section_type IN ('mainboard', 'sideboard', 'commander')` 的 `deck_card.quantity`；同一张牌出现在一副卡组的多个计数分区时，使用卡组数仍只计算一次 `COUNT(DISTINCT deck_id)`。备选区只展示，不产生数量不足或卡组占用。当前卡组数量不足优先于卡组占用，判断公式直接采用需求文档第 11 节，不落库存分配表。
 
-类型、颜色、Mana Value、曲线以及土地／非地统计从 Card DB 按统一牌面规则取得。后端先按统一展示版本规则为每个 `oracle_id` 选择具体印刷；普通单面牌以 `face_index = -1` 为主牌面，多牌面牌以 `face_index = 0` 为主牌面，`cmc`、`mana_cost`、`colors` 和 `produced_mana` 均读取该主牌面。`is_land` 不使用单一主牌面规则：同一逻辑卡任一牌面的英文 Oracle 主类型包含 `Land` 即为真。用于统计的多值 `statistics.type_groups` 合并该逻辑卡全部牌面命中的地、生物、鹏洛客、瞬间、法术、结界和神器类型并去重，全部未命中时使用 `other`；单值 `type_group` 再按需求及 API 契约规定的优先级从该集合中选取。卡组列表的总数、异常数和统计均根据 App DB 已保存状态实时派生；单用户规模下无需维护容易失真的缓存列。
+类型、颜色、Mana Value、曲线以及土地／非地统计从 Card DB 按统一牌面规则取得。后端先按统一展示版本规则为每个 `oracle_id` 选择具体印刷；普通单面牌以 `face_index = -1` 为主牌面，多牌面牌以 `face_index = 0` 为主牌面，`cmc`、`mana_cost`、`colors` 和 `produced_mana` 均读取该主牌面。`is_land` 不使用单一主牌面规则：同一逻辑卡任一牌面的英文 Oracle 主类型包含 `Land` 即为真。用于统计的多值 `statistics.type_groups` 合并该逻辑卡全部牌面命中的地、生物、鹏洛客、瞬间、法术、结界和神器类型并去重，全部未命中时使用 `other`；单值 `type_group` 再按需求及 API 契约规定的优先级从该集合中选取。详情和编辑上下文采用实时属性；列表的分区张数、总张数及颜色计权直接读取 `deck` 保存快照，异常仍根据当前拥有量和已保存卡组明细实时计算。
 
 ### 5.3 卡组封面与自动展示版本
 

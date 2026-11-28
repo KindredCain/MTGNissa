@@ -133,32 +133,58 @@ func buildDetail(deck model.SavedDeck, data map[string]model.DeckCardData, perso
 	return result
 }
 
-func buildListItem(deck model.SavedDeck, data map[string]model.DeckCardData, personal model.DeckPersonal) model.DeckListItem {
-	detail := buildDetail(deck, data, personal)
-	result := model.DeckListItem{ID: deck.ID, Name: deck.Name, CreatedAt: deck.CreatedAt, UpdatedAt: deck.UpdatedAt, CountedTotal: detail.Summary.CountedTotal,
-		SectionCounts: map[string]uint64{}, ColorDistribution: map[string]uint64{"W": 0, "U": 0, "B": 0, "R": 0, "G": 0, "C": 0}}
-	if deck.CoverOracleID != nil {
-		card := data[*deck.CoverOracleID].Card
-		result.CoverCard = &card
-	}
-	for _, section := range detail.Sections {
-		result.SectionCounts[section.Type] = section.Quantity
-		if section.Type != "commander" && section.Type != "mainboard" {
+func calculateListStatistics(deck model.SavedDeck, data map[string]model.DeckCardData) model.DeckListStatistics {
+	stats := model.DeckListStatistics{}
+	sections := map[string]*uint64{"commander": &stats.CommanderCount, "mainboard": &stats.MainboardCount,
+		"sideboard": &stats.SideboardCount, "maybeboard": &stats.MaybeboardCount}
+	colors := map[string]*uint64{"W": &stats.ColorWCount, "U": &stats.ColorUCount, "B": &stats.ColorBCount,
+		"R": &stats.ColorRCount, "G": &stats.ColorGCount}
+	for _, saved := range deck.Cards {
+		*sections[saved.Section] += saved.Quantity
+		if saved.Section != "commander" && saved.Section != "mainboard" {
 			continue
 		}
-		for _, card := range section.Cards {
-			for _, color := range card.Context.Statistics.Colors {
-				result.ColorDistribution[color] += card.Quantity
-			}
-			if hasColorlessCost(card.Context.Statistics.ManaCost) {
-				result.ColorDistribution["C"] += card.Quantity
-			}
+		card := data[saved.OracleID].Card
+		for _, color := range card.Colors {
+			*colors[color] += saved.Quantity
+		}
+		if hasColorlessCost(card.ManaCost) {
+			stats.ColorCCount += saved.Quantity
 		}
 	}
-	if detail.Summary.Shortage.DistinctCards > 0 {
-		result.Exception = &model.DeckListException{Type: "shortage", DeckExceptionTotals: detail.Summary.Shortage}
-	} else if detail.Summary.DeckUsage.DistinctCards > 0 {
-		result.Exception = &model.DeckListException{Type: "deck_usage", DeckExceptionTotals: detail.Summary.DeckUsage}
+	stats.CountedTotal = stats.CommanderCount + stats.MainboardCount + stats.SideboardCount
+	return stats
+}
+
+func buildListItem(deck model.SavedDeck, covers map[string]model.CardSummary, personal model.DeckPersonal) model.DeckListItem {
+	stats := deck.ListStatistics
+	result := model.DeckListItem{ID: deck.ID, Name: deck.Name, CreatedAt: deck.CreatedAt, UpdatedAt: deck.UpdatedAt,
+		CountedTotal: stats.CountedTotal,
+		SectionCounts: map[string]uint64{"commander": stats.CommanderCount, "mainboard": stats.MainboardCount,
+			"sideboard": stats.SideboardCount, "maybeboard": stats.MaybeboardCount},
+		ColorDistribution: map[string]uint64{"W": stats.ColorWCount, "U": stats.ColorUCount, "B": stats.ColorBCount,
+			"R": stats.ColorRCount, "G": stats.ColorGCount, "C": stats.ColorCCount}}
+	if deck.CoverOracleID != nil {
+		card := covers[*deck.CoverOracleID]
+		result.CoverCard = &card
+	}
+	var shortage, usage model.DeckExceptionTotals
+	for oracle, quantity := range countedCards(deck) {
+		exception := cardException(quantity, personal.Owned[oracle], personal.AllQuantity[oracle], personal.UsingDecks[oracle])
+		if exception == nil {
+			continue
+		}
+		target := &shortage
+		if exception.Type == "deck_usage" {
+			target = &usage
+		}
+		target.DistinctCards++
+		target.MissingQuantity += exception.MissingQuantity
+	}
+	if shortage.DistinctCards > 0 {
+		result.Exception = &model.DeckListException{Type: "shortage", DeckExceptionTotals: shortage}
+	} else if usage.DistinctCards > 0 {
+		result.Exception = &model.DeckListException{Type: "deck_usage", DeckExceptionTotals: usage}
 	}
 	return result
 }

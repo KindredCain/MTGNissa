@@ -256,6 +256,18 @@ func (s *CardStore) Summaries(ctx context.Context, ids []string) (map[string]mod
 		return nil, err
 	}
 	defer tx.Rollback()
+	result, err = summariesByPrinting(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func summariesByPrinting(ctx context.Context, tx *sqlx.Tx, ids []string) (map[string]model.CardSummary, error) {
+	result := make(map[string]model.CardSummary, len(ids))
 	for start := 0; start < len(ids); start += 500 {
 		query, args, err := sqlx.In(summaryQuery+" WHERE p.uuid IN (?)", ids[start:min(start+500, len(ids))])
 		if err != nil {
@@ -274,9 +286,6 @@ func (s *CardStore) Summaries(ctx context.Context, ids []string) (map[string]mod
 		if _, ok := result[id]; !ok {
 			return nil, fmt.Errorf("printing %s is unavailable or not a main-face entry", id)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
 	}
 	return result, nil
 }

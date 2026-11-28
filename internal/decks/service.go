@@ -87,18 +87,18 @@ func (s *Service) List(ctx context.Context, params model.DeckListParams) (model.
 			}
 			page.NextCursor = &cursor
 		}
-		personal, err = tx.Decks.Personal(ctx, deckOracles(selected))
+		personal, err = tx.Decks.ListPersonal(ctx, deckOracles(selected), deckCoverOracles(selected))
 		return err
 	})
 	if err != nil {
 		return model.DeckPage{}, safeError(err)
 	}
-	data, err := s.display(ctx, deckOracles(selected), personal.PrintingStates, false)
+	covers, err := s.listCovers(ctx, deckCoverOracles(selected), personal.PrintingStates)
 	if err != nil {
 		return model.DeckPage{}, safeError(err)
 	}
 	for _, deck := range selected {
-		page.Items = append(page.Items, buildListItem(deck, data, personal))
+		page.Items = append(page.Items, buildListItem(deck, covers, personal))
 	}
 	return page, nil
 }
@@ -222,6 +222,7 @@ func (s *Service) Save(ctx context.Context, id uint64, input model.DeckSave) (mo
 		if sameDefinition(current, next) {
 			return nil
 		}
+		next.ListStatistics = calculateListStatistics(next, data)
 		if err := tx.Decks.Replace(ctx, next); err != nil {
 			return err
 		}
@@ -364,20 +365,10 @@ func (s *Service) display(ctx context.Context, oracles []string, states map[stri
 		return data, nil
 	}
 	err := s.cards.WithCardRead(ctx, func(tx *store.CardTx) error {
-		ids := make([]string, 0, len(oracles))
-		for start := 0; start < len(oracles); start += 500 {
-			batch := oracles[start:min(start+500, len(oracles))]
-			candidates, err := tx.DeckPrintings(ctx, batch)
-			if err != nil {
-				return err
-			}
-			selected, err := selectDeckPrintings(batch, candidates, states)
-			if err != nil {
-				return err
-			}
-			ids = append(ids, selected...)
+		ids, err := selectDisplayPrintings(ctx, tx, oracles, states)
+		if err != nil {
+			return err
 		}
-		var err error
 		data, err = tx.DeckCards(ctx, ids)
 		if err != nil {
 			return err
@@ -411,6 +402,55 @@ func (s *Service) display(ctx context.Context, oracles []string, states map[stri
 		data[oracle] = card
 	}
 	return data, nil
+}
+
+func selectDisplayPrintings(ctx context.Context, tx *store.CardTx, oracles []string, states map[string]model.DeckPrintingState) ([]string, error) {
+	ids := make([]string, 0, len(oracles))
+	for start := 0; start < len(oracles); start += 500 {
+		batch := oracles[start:min(start+500, len(oracles))]
+		candidates, err := tx.DeckPrintings(ctx, batch)
+		if err != nil {
+			return nil, err
+		}
+		selected, err := selectDeckPrintings(batch, candidates, states)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, selected...)
+	}
+	return ids, nil
+}
+
+func deckCoverOracles(decks []model.SavedDeck) []string {
+	oracles := []string{}
+	for _, deck := range decks {
+		if deck.CoverOracleID != nil {
+			oracles = append(oracles, *deck.CoverOracleID)
+		}
+	}
+	return uniqueStrings(oracles)
+}
+
+func (s *Service) listCovers(ctx context.Context, oracles []string, states map[string]model.DeckPrintingState) (map[string]model.CardSummary, error) {
+	result := make(map[string]model.CardSummary, len(oracles))
+	if len(oracles) == 0 {
+		return result, nil
+	}
+	err := s.cards.WithCardRead(ctx, func(tx *store.CardTx) error {
+		ids, err := selectDisplayPrintings(ctx, tx, oracles, states)
+		if err != nil {
+			return err
+		}
+		data, err := tx.DeckCoverSummaries(ctx, ids)
+		if err != nil {
+			return err
+		}
+		for i, oracle := range oracles {
+			result[oracle] = data[ids[i]]
+		}
+		return nil
+	})
+	return result, err
 }
 
 func normalizeSave(id uint64, name string, input model.DeckSave, refs map[string]model.DeckCardData) (model.SavedDeck, error) {

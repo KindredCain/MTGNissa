@@ -232,7 +232,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** @description Cursor-paginated saved-deck summaries. Counts, exception, cover and color distribution describe saved backend state, not any editor draft. No automatic cover is selected when cover_card is null. counted_total excludes maybeboard. Color distribution contains weighted raw counts, not percentages; explicit colorless mana C is distinct from generic mana or an empty color set. */
+    /** @description Cursor-paginated saved-deck summaries, excluding editor drafts. Counts and color distribution update only when the saved definition changes; exceptions and cover selection remain live. No automatic cover is selected when cover_card is null. counted_total excludes maybeboard; color values are weighted card counts, not percentages, and C denotes explicit colorless mana. */
     get: operations["get_decks"];
     put?: never;
     /** @description Creates an empty deck. The list-page new-deck action submits the initial name "新建卡组". Initial success is 201; replay success is 200 and returns the same created deck in its current state, with Location regenerated. A deleted replay target returns 404 deck_not_found instead of creating another deck. */

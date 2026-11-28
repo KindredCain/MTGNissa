@@ -70,6 +70,11 @@ func (s *CardTx) DeckCards(ctx context.Context, ids []string) (map[string]model.
 	return deckCardsByPrinting(ctx, s.tx, ids)
 }
 
+// DeckCoverSummaries reads selected cover summaries in the active Card DB snapshot.
+func (s *CardTx) DeckCoverSummaries(ctx context.Context, ids []string) (map[string]model.CardSummary, error) {
+	return summariesByPrinting(ctx, s.tx, ids)
+}
+
 func deckCardsByPrinting(ctx context.Context, tx *sqlx.Tx, ids []string) (map[string]model.DeckCardData, error) {
 	result := make(map[string]model.DeckCardData)
 	for start := 0; start < len(ids); start += 500 {

@@ -4,13 +4,29 @@ import "time"
 
 // SavedDeck contains the persisted deck definition and its logical card entries.
 type SavedDeck struct {
-	ID            uint64
-	Name          string
-	SourceText    string
-	CoverOracleID *string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	Cards         []SavedDeckCard
+	ID             uint64
+	Name           string
+	SourceText     string
+	CoverOracleID  *string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	Cards          []SavedDeckCard
+	ListStatistics DeckListStatistics
+}
+
+// DeckListStatistics contains saved section quantities and commander/mainboard color weights.
+type DeckListStatistics struct {
+	CommanderCount  uint64
+	MainboardCount  uint64
+	SideboardCount  uint64
+	MaybeboardCount uint64
+	CountedTotal    uint64
+	ColorWCount     uint64
+	ColorUCount     uint64
+	ColorBCount     uint64
+	ColorRCount     uint64
+	ColorGCount     uint64
+	ColorCCount     uint64
 }
 
 // SavedDeckCard describes one logical card in one real deck section.

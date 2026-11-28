@@ -230,6 +230,7 @@ var specs = []spec{
 		},
 		indexes: []indexSpec{
 			uniqueIdx("uq_mtgnissa_card_printing_language", "card_uuid", "language_code"),
+			idx("idx_mtgnissa_card_printing_card_lang_image", "card_uuid", "language_code", "scryfall_id"),
 			idx("idx_mtgnissa_card_printing_scryfall_id", "scryfall_id"),
 			idx("idx_mtgnissa_card_printing_language", "language_code"),
 			idx("idx_mtgnissa_card_printing_printed_name", "printed_name"),

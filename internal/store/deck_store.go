@@ -47,6 +47,8 @@ type deckPrintingStateRow struct {
 	Included bool   `db:"included"`
 }
 
+const deckStatisticsColumns = "commander_count,mainboard_count,sideboard_count,maybeboard_count,counted_total,color_w_count,color_u_count,color_b_count,color_r_count,color_g_count,color_c_count"
+
 // Identity reads only the saved deck ID and name without loading its definition.
 func (s *DeckTx) Identity(ctx context.Context, id uint64) (model.DeckIdentity, error) {
 	return s.identity(ctx, id, false)
@@ -86,7 +88,7 @@ func (s *DeckTx) CountedCards(ctx context.Context, id uint64) (map[string]uint64
 
 // Get reads a saved definition and optionally locks its parent row for a mutation.
 func (s *DeckTx) Get(ctx context.Context, id uint64, lock bool) (model.SavedDeck, error) {
-	query := "SELECT id,name,source_text,cover_oracle_id,created_at,updated_at FROM deck WHERE id=?"
+	query := "SELECT id,name,source_text,cover_oracle_id,created_at,updated_at," + deckStatisticsColumns + " FROM deck WHERE id=?"
 	if lock {
 		query += " FOR UPDATE"
 	}
@@ -163,6 +165,7 @@ func deckListBase(query string) *goqu.SelectDataset {
 
 func deckListPage(base *goqu.SelectDataset, order string, position *DeckPosition, pageSize int) *goqu.SelectDataset {
 	dataset := base.Select(goqu.I("d.id"), goqu.I("d.name"), goqu.L("'' AS source_text"), goqu.I("d.cover_oracle_id"), goqu.I("d.created_at"), goqu.I("d.updated_at"))
+	dataset = dataset.SelectAppend(goqu.L(deckStatisticsColumns))
 	key := goqu.L("d.updated_at")
 	var boundary any
 	if position != nil {
@@ -177,10 +180,7 @@ func deckListPage(base *goqu.SelectDataset, order string, position *DeckPosition
 			boundary = position.Name
 		}
 	case "card_count_desc":
-		counts := mysqlDialect.From("deck_card").Select("deck_id", goqu.SUM("quantity").As("quantity")).
-			Where(goqu.C("section_type").In("commander", "mainboard", "sideboard")).GroupBy("deck_id")
-		dataset = dataset.LeftJoin(counts.As("counts"), goqu.On(goqu.I("counts.deck_id").Eq(goqu.I("d.id"))))
-		key = goqu.L("COALESCE(counts.quantity,0)")
+		key = goqu.L("d.counted_total")
 		if position != nil {
 			boundary = position.Count
 		}
@@ -201,6 +201,12 @@ func deckListPage(base *goqu.SelectDataset, order string, position *DeckPosition
 func savedDeck(row appdata.Deck, cards []appdata.DeckCard) model.SavedDeck {
 	result := model.SavedDeck{ID: row.ID, Name: row.Name, SourceText: row.SourceText, CoverOracleID: row.CoverOracleID,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, Cards: []model.SavedDeckCard{}}
+	result.ListStatistics = model.DeckListStatistics{
+		CommanderCount: row.CommanderCount, MainboardCount: row.MainboardCount,
+		SideboardCount: row.SideboardCount, MaybeboardCount: row.MaybeboardCount, CountedTotal: row.CountedTotal,
+		ColorWCount: row.ColorWCount, ColorUCount: row.ColorUCount, ColorBCount: row.ColorBCount,
+		ColorRCount: row.ColorRCount, ColorGCount: row.ColorGCount, ColorCCount: row.ColorCCount,
+	}
 	for _, card := range cards {
 		result.Cards = append(result.Cards, model.SavedDeckCard{Section: string(card.SectionType), OracleID: card.OracleID, Quantity: uint64(card.Quantity), Name: card.NameSnapshot})
 	}
@@ -210,7 +216,9 @@ func savedDeck(row appdata.Deck, cards []appdata.DeckCard) model.SavedDeck {
 // Create writes a definition and its entries without committing the transaction.
 func (s *DeckTx) Create(ctx context.Context, deck model.SavedDeck) (uint64, error) {
 	now := time.Now().UTC()
-	result, err := s.tx.ExecContext(ctx, "INSERT INTO deck (name,source_text,cover_oracle_id,created_at,updated_at) VALUES (?,?,?,?,?)", deck.Name, deck.SourceText, deck.CoverOracleID, now, now)
+	args := append([]any{deck.Name, deck.SourceText, deck.CoverOracleID, now, now}, deckStatisticsArgs(deck.ListStatistics)...)
+	query := "INSERT INTO deck (name,source_text,cover_oracle_id,created_at,updated_at," + deckStatisticsColumns + ") VALUES (" + strings.TrimSuffix(strings.Repeat("?,", len(args)), ",") + ")"
+	result, err := s.tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -232,8 +240,15 @@ func (s *DeckTx) Replace(ctx context.Context, deck model.SavedDeck) error {
 	if err := s.insertCards(ctx, deck.ID, deck.Cards); err != nil {
 		return err
 	}
-	_, err := s.tx.ExecContext(ctx, "UPDATE deck SET name=?,source_text=?,cover_oracle_id=?,updated_at=? WHERE id=?", deck.Name, deck.SourceText, deck.CoverOracleID, time.Now().UTC(), deck.ID)
+	args := append([]any{deck.Name, deck.SourceText, deck.CoverOracleID, time.Now().UTC()}, deckStatisticsArgs(deck.ListStatistics)...)
+	args = append(args, deck.ID)
+	_, err := s.tx.ExecContext(ctx, "UPDATE deck SET name=?,source_text=?,cover_oracle_id=?,updated_at=?,"+strings.ReplaceAll(deckStatisticsColumns, ",", "=?,")+"=? WHERE id=?", args...)
 	return err
+}
+
+func deckStatisticsArgs(stats model.DeckListStatistics) []any {
+	return []any{stats.CommanderCount, stats.MainboardCount, stats.SideboardCount, stats.MaybeboardCount, stats.CountedTotal,
+		stats.ColorWCount, stats.ColorUCount, stats.ColorBCount, stats.ColorRCount, stats.ColorGCount, stats.ColorCCount}
 }
 
 func (s *DeckTx) insertCards(ctx context.Context, id uint64, cards []model.SavedDeckCard) error {
@@ -259,6 +274,15 @@ func (s *DeckTx) Delete(ctx context.Context, id uint64) error {
 
 // Personal reads logical ownership, counted usage, and printing ownership and wishlist states.
 func (s *DeckTx) Personal(ctx context.Context, oracles []string) (model.DeckPersonal, error) {
+	return s.personal(ctx, oracles, oracles)
+}
+
+// ListPersonal reads logical ownership and usage, with printing states limited to cover cards.
+func (s *DeckTx) ListPersonal(ctx context.Context, oracles, covers []string) (model.DeckPersonal, error) {
+	return s.personal(ctx, oracles, covers)
+}
+
+func (s *DeckTx) personal(ctx context.Context, oracles, printingOracles []string) (model.DeckPersonal, error) {
 	result := model.DeckPersonal{Owned: map[string]uint64{}, AllQuantity: map[string]uint64{}, UsingDecks: map[string]uint64{}, PrintingStates: map[string]model.DeckPrintingState{}}
 	for start := 0; start < len(oracles); start += 500 {
 		ids := oracles[start:min(start+500, len(oracles))]
@@ -287,7 +311,10 @@ func (s *DeckTx) Personal(ctx context.Context, oracles []string) (model.DeckPers
 			result.AllQuantity[row.OracleID] += row.Quantity
 			result.UsingDecks[row.OracleID]++
 		}
-		query, args, err = sqlx.In(`SELECT r.printing_uuid,TRUE AS owned,FALSE AS included FROM card_print_ref r
+	}
+	for start := 0; start < len(printingOracles); start += 500 {
+		ids := printingOracles[start:min(start+500, len(printingOracles))]
+		query, args, err := sqlx.In(`SELECT r.printing_uuid,TRUE AS owned,FALSE AS included FROM card_print_ref r
  JOIN collection_item c ON c.printing_uuid=r.printing_uuid WHERE r.oracle_id IN (?) AND (c.normal_quantity>0 OR c.foil_quantity>0)
  UNION ALL SELECT r.printing_uuid,FALSE AS owned,TRUE AS included FROM card_print_ref r JOIN wishlist_item w ON w.printing_uuid=r.printing_uuid WHERE r.oracle_id IN (?)`, ids, ids)
 		if err != nil {

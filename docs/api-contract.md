@@ -722,7 +722,7 @@ rarity: common | uncommon | rare | mythic | special | bonus
 | `sort` | enum? | 可省略，默认 `updated_desc`；可选值为 `updated_desc`、`created_desc`、`name_asc`、`card_count_desc` |
 | `cursor` | string? | 下一批游标 |
 
-所有卡组排序在主排序值相同时统一按 `deck_id` 升序兜底；游标必须包含该最终唯一键对应的位置。
+所有卡组排序在主排序值相同时统一按 `deck_id` 升序兜底；游标必须包含该最终唯一键对应的位置。`card_count_desc` 按 `counted_total` 降序排列。
 
 列表项：
 
@@ -751,11 +751,11 @@ counted_total
 
 `maybeboard` 不计入 `counted_total`。`cover_card` 类型为 `CardSummaryDTO | null`：后端读取已保存的 `deck.cover_oracle_id`，再按统一展示版本规则选取具体印刷并返回；未配置封面时为 `null`，不得从指挥官或主牌自动补选。前端在 `null` 时显示统一无卡图占位。
 
-`color_distribution` 固定返回 `W`、`U`、`B`、`R`、`G`、`C` 六个键及非负整数值，值是各颜色分类的原始计权张数，不是百分比。计算范围只包含已保存的 `commander` 与 `mainboard`，不包含 `sideboard` 或 `maybeboard`；每条卡牌按 `deck_card.quantity` 计权。`W/U/B/R/G` 从具体展示印刷主牌面的 `colors_mask` 读取，多色牌的完整数量分别计入其包含的每一种颜色；`colors_mask = 0` 的牌不计入任何颜色，也不得据此计入 `C`。只有主牌面的 `mana_cost` 明确包含 `{C}` 或包含 `C` 的复合符号时，该牌的完整数量才计入 `C`；同一张牌出现多个此类符号也只按牌张数计一次。没有数量的键仍返回 `0`。因此六个值之和可能大于统计范围内的实际卡牌总张数，也不要求等于 `counted_total`。前端以六个值之和为分母计算比例带宽度；六个值全为 `0` 时不得计算比例或绘制任何颜色段，比例带只保留未填充的容器背景。这里的 `C` 是明确的无色法术力分类，不表示“任意颜色”，也不表示通用法术力。
+`color_distribution` 固定返回 `W`、`U`、`B`、`R`、`G`、`C` 六个键及非负整数值，值是各颜色分类的原始计权张数，不是百分比。计算范围只包含已保存的 `commander` 与 `mainboard`，不包含 `sideboard` 或 `maybeboard`；每条卡牌按 `deck_card.quantity` 计权。后端在保存卡组时，根据当时选定展示印刷主牌面的 `colors_mask` 计算 `W/U/B/R/G` 并写入列表快照，多色牌的完整数量分别计入其包含的每一种颜色；`colors_mask = 0` 的牌不计入任何颜色，也不得据此计入 `C`。只有主牌面的 `mana_cost` 明确包含 `{C}` 或包含 `C` 的复合符号时，该牌的完整数量才计入 `C`；同一张牌出现多个此类符号也只按牌张数计一次。没有数量的键仍返回 `0`。因此六个值之和可能大于统计范围内的实际卡牌总张数，也不要求等于 `counted_total`。前端以六个值之和为分母计算比例带宽度；六个值全为 `0` 时不得计算比例或绘制任何颜色段，比例带只保留未填充的容器背景。这里的 `C` 是明确的无色法术力分类，不表示“任意颜色”，也不表示通用法术力。
 
 `exception` 类型为 `object | null`：没有异常时为 `null`；存在异常时 `type` 为 `shortage` 或 `deck_usage`，数量不足优先，`distinct_cards` 和 `missing_quantity` 均为非负整数。
 
-卡组列表项中的 `section_counts`、`counted_total`、`color_distribution`、`cover_card` 和 `exception` 全部基于请求发生时 App DB 中的卡组已保存状态生成，不读取或合并任何浏览器中的未保存编辑态。编辑页的本地加减数量、拖拽、增加卡牌和代码导入结果，只有保存成功并在后续列表请求中读取到新状态后，才影响这些字段。
+列表只反映已保存状态，不包含未保存编辑。`section_counts`、`counted_total` 和 `color_distribution` 在实际修改卡组时更新，定义未变化时不刷新；Card DB、收藏或愿望单变化不会自动重算颜色分布。`exception` 和封面展示版本仍实时计算。
 
 ### 8.2 `POST /api/v1/decks`
 

@@ -68,14 +68,25 @@ type WishlistItem struct {
 	CreatedAt    time.Time `db:"created_at"`
 }
 
-// Deck stores a deck definition, its selected cover card, and normalized source text.
+// Deck stores a deck definition, its cover identity, source text, and saved list statistics.
 type Deck struct {
-	ID            uint64    `db:"id"`
-	Name          string    `db:"name"`
-	SourceText    string    `db:"source_text"`
-	CoverOracleID *string   `db:"cover_oracle_id"`
-	CreatedAt     time.Time `db:"created_at"`
-	UpdatedAt     time.Time `db:"updated_at"`
+	ID              uint64    `db:"id"`
+	Name            string    `db:"name"`
+	SourceText      string    `db:"source_text"`
+	CoverOracleID   *string   `db:"cover_oracle_id"`
+	CreatedAt       time.Time `db:"created_at"`
+	UpdatedAt       time.Time `db:"updated_at"`
+	CommanderCount  uint64    `db:"commander_count"`
+	MainboardCount  uint64    `db:"mainboard_count"`
+	SideboardCount  uint64    `db:"sideboard_count"`
+	MaybeboardCount uint64    `db:"maybeboard_count"`
+	CountedTotal    uint64    `db:"counted_total"`
+	ColorWCount     uint64    `db:"color_w_count"`
+	ColorUCount     uint64    `db:"color_u_count"`
+	ColorBCount     uint64    `db:"color_b_count"`
+	ColorRCount     uint64    `db:"color_r_count"`
+	ColorGCount     uint64    `db:"color_g_count"`
+	ColorCCount     uint64    `db:"color_c_count"`
 }
 
 // DeckCard stores a card quantity and name snapshot within a deck section.

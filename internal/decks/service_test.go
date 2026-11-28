@@ -189,7 +189,8 @@ func TestSavedDeckTotalsExcludeMaybeboardAndKeepUsageBaselines(t *testing.T) {
 	if context.OtherDecksQuantity != 3 || context.OtherDecksCount != 1 || detail.Sections[3].Cards[0].Exception != nil {
 		t.Fatalf("context=%#v", context)
 	}
-	list := buildListItem(deck, data, personal)
+	deck.ListStatistics = calculateListStatistics(deck, data)
+	list := buildListItem(deck, nil, personal)
 	if list.CoverCard != nil || list.CountedTotal != 4 || list.SectionCounts["maybeboard"] != 99 || list.ColorDistribution["W"] != 3 || list.ColorDistribution["U"] != 3 || list.ColorDistribution["C"] != 3 {
 		t.Fatalf("list statistics=%#v", list)
 	}
@@ -197,6 +198,52 @@ func TestSavedDeckTotalsExcludeMaybeboardAndKeepUsageBaselines(t *testing.T) {
 	detail = buildDetail(deck, data, personal)
 	if detail.Summary.CollectionRate != 0.5 || detail.Summary.Shortage.MissingQuantity != 2 || detail.Summary.DeckUsage.DistinctCards != 0 {
 		t.Fatalf("shortage priority=%#v", detail.Summary)
+	}
+}
+
+func TestDeckListKeepsSavedStatisticsAndRefreshesPersonalExceptions(t *testing.T) {
+	oracle := "oracle"
+	deck := model.SavedDeck{CoverOracleID: &oracle,
+		Cards:          []model.SavedDeckCard{{Section: "mainboard", OracleID: oracle, Quantity: 2}},
+		ListStatistics: model.DeckListStatistics{MainboardCount: 2, CountedTotal: 2, ColorWCount: 2, ColorCCount: 2}}
+	covers := map[string]model.CardSummary{oracle: {PrintingUUID: "selected-cover", OracleID: &oracle, Colors: []string{"U"}}}
+	personal := model.DeckPersonal{Owned: map[string]uint64{oracle: 1}}
+	item := buildListItem(deck, covers, personal)
+	if item.CountedTotal != 2 || len(item.SectionCounts) != 4 || len(item.ColorDistribution) != 6 || item.ColorDistribution["W"] != 2 || item.ColorDistribution["U"] != 0 || item.ColorDistribution["C"] != 2 {
+		t.Fatalf("list did not retain saved statistics: %+v", item)
+	}
+	if item.CoverCard == nil || item.CoverCard.PrintingUUID != "selected-cover" || item.Exception == nil || item.Exception.Type != "shortage" || item.Exception.MissingQuantity != 1 {
+		t.Fatalf("live cover or shortage missing: %+v", item)
+	}
+	personal.Owned[oracle] = 2
+	personal.AllQuantity = map[string]uint64{oracle: 3}
+	personal.UsingDecks = map[string]uint64{oracle: 2}
+	item = buildListItem(deck, covers, personal)
+	if item.Exception == nil || item.Exception.Type != "deck_usage" || item.Exception.MissingQuantity != 1 || item.ColorDistribution["W"] != 2 {
+		t.Fatalf("live usage changed saved statistics: %+v", item)
+	}
+}
+
+func TestEmptyDeckStatisticsAndCoverScope(t *testing.T) {
+	stats := calculateListStatistics(model.SavedDeck{}, nil)
+	if stats != (model.DeckListStatistics{}) {
+		t.Fatalf("empty deck statistics: %+v", stats)
+	}
+	item := buildListItem(model.SavedDeck{ListStatistics: stats}, nil, model.DeckPersonal{})
+	if len(item.SectionCounts) != 4 || len(item.ColorDistribution) != 6 || item.Exception != nil || item.CoverCard != nil {
+		t.Fatalf("empty list item: %+v", item)
+	}
+	a, b := "a", "b"
+	decks := []model.SavedDeck{
+		{Cards: []model.SavedDeckCard{{OracleID: "not-a-cover"}}},
+		{CoverOracleID: &b}, {CoverOracleID: &a}, {CoverOracleID: &b},
+	}
+	if got := deckCoverOracles(decks); !reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Fatalf("cover scope includes non-covers or duplicates: %v", got)
+	}
+	service := &Service{}
+	if covers, err := service.listCovers(context.Background(), nil, nil); err != nil || len(covers) != 0 {
+		t.Fatalf("coverless list must not access Card DB: %v %v", covers, err)
 	}
 }
 
@@ -318,6 +365,10 @@ func TestNoopDefinitionStandardCodeAndUnicodeCopyName(t *testing.T) {
 	if !sameDefinition(a, b) {
 		t.Fatal("snapshot text caused a spurious save")
 	}
+	b.ListStatistics = model.DeckListStatistics{MainboardCount: 2, CountedTotal: 2, ColorUCount: 2}
+	if !sameDefinition(a, b) {
+		t.Fatal("derived statistics caused a spurious save")
+	}
 	b.Cards[0].Quantity++
 	if sameDefinition(a, b) {
 		t.Fatal("quantity change was treated as no-op")
@@ -334,7 +385,11 @@ func TestNoopDefinitionStandardCodeAndUnicodeCopyName(t *testing.T) {
 
 func TestDeckCursorsBindScope(t *testing.T) {
 	date := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	a := model.SavedDeck{ID: 2, Name: "Same", CreatedAt: date, UpdatedAt: date}
+	a := model.SavedDeck{ID: 2, Name: "Same", CreatedAt: date, UpdatedAt: date,
+		ListStatistics: model.DeckListStatistics{CountedTotal: 75}}
+	if position := deckPosition(a, "card_count_desc"); position.Count != 75 {
+		t.Fatalf("cursor must use the saved count: %+v", position)
+	}
 	fingerprint := cursorFingerprint("decks", 0, "name", "updated_desc")
 	cursor, err := encodeCursor("decks", fingerprint, deckPosition(a, "updated_desc"))
 	if err != nil {

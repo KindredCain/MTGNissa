@@ -19,7 +19,7 @@ func TestDeckListSQLPagination(t *testing.T) {
 		{"updated_desc", "d.updated_at", false},
 		{"created_desc", "d.created_at", false},
 		{"name_asc", "LOWER(d.name) COLLATE utf8mb4_bin", true},
-		{"card_count_desc", "COALESCE(counts.quantity,0)", false},
+		{"card_count_desc", "d.counted_total", false},
 	} {
 		t.Run(test.order, func(t *testing.T) {
 			query, args, err := deckListPage(deckListBase("50%_="), test.order, position, 50).ToSQL()
@@ -42,8 +42,8 @@ func TestDeckListSQLPagination(t *testing.T) {
 			if args[len(args)-1] != int64(51) {
 				t.Fatalf("lookahead limit: %#v", args)
 			}
-			if test.order == "card_count_desc" && (!strings.Contains(query, "SUM(`quantity`)") || strings.Contains(query, "maybeboard")) {
-				t.Fatalf("invalid counted quantities: %s", query)
+			if strings.Contains(query, "deck_card") || strings.Contains(query, "SUM(") {
+				t.Fatalf("pagination must use saved statistics without aggregating entries: %s", query)
 			}
 		})
 	}

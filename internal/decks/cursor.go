@@ -69,8 +69,6 @@ func deckPosition(deck model.SavedDeck, order string) cursorPosition {
 	if order == "created_desc" {
 		position.Time = deck.CreatedAt
 	}
-	for _, quantity := range countedCards(deck) {
-		position.Count += quantity
-	}
+	position.Count = deck.ListStatistics.CountedTotal
 	return position
 }
