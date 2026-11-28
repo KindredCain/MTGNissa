@@ -3,6 +3,61 @@ import { mock_api } from "./mock-api";
 import { card, context, uuid } from "../src/test/fixtures";
 import { context_card, with_summary } from "../src/decks/model";
 
+test("duplicate add-card printings render independently and share Oracle context", async ({
+  page,
+}) => {
+  await mock_api(page);
+  let context_requests = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/card_contexts")) {
+      context_requests++;
+    }
+  });
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (/same key|unique.*key/i.test(message.text()))
+      errors.push(message.text());
+  });
+  const candidate = {
+    printing_uuid: card(2).printing_uuid,
+    oracle_id: card(2).oracle_id,
+    display_name: card(2).display_name,
+  };
+  await page.route("**/api/v1/decks/1/cards/search**", (route) =>
+    route.fulfill({
+      json: {
+        status: 200,
+        error: null,
+        request_id: "duplicate-candidate",
+        data: { items: [candidate, candidate], next_cursor: null },
+      },
+    }),
+  );
+  await page.goto("/decks/1/edit");
+  await page.getByRole("button", { name: "增加卡牌", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: "增加卡牌", exact: true });
+  await modal.getByRole("button", { name: "搜索", exact: true }).click();
+  await expect(modal.getByText("已加载 2 张", { exact: true })).toBeVisible();
+  await expect(
+    modal.getByRole("button", { name: card(2).display_name, exact: true }),
+  ).toHaveCount(2);
+  const additions = modal.getByRole("button", { name: "加入", exact: true });
+  await additions.nth(0).click();
+  await expect.poll(() => context_requests).toBe(1);
+  await expect(additions.nth(1)).toBeEnabled();
+  await additions.nth(1).click();
+  await expect(additions.nth(1)).toBeEnabled();
+  await modal.getByRole("button", { name: "×", exact: true }).click();
+  await expect(
+    page.getByRole("button", {
+      name: `${card(2).display_name}，2 张`,
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(context_requests).toBe(1);
+  expect(errors).toEqual([]);
+});
+
 for (const operation of ["quantity", "add", "move"] as const) {
   test(`store validation feedback is presented once for ${operation}`, async ({
     page,
@@ -270,7 +325,6 @@ test("candidate preview defers personal version selection until first add", asyn
               display_name: "搜索候选版本",
             },
           ],
-          total: 1,
           next_cursor: null,
         },
         error: null,

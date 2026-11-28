@@ -309,16 +309,15 @@ func (s *Service) SearchCards(ctx context.Context, id uint64, params model.DeckS
 		if err != nil {
 			return model.DeckCandidatePage{}, err
 		}
-		position = &store.SearchPosition{Name: decoded.Name, OracleID: decoded.OracleID}
+		position = &store.SearchPosition{PrintingUUID: decoded.PrintingUUID}
 	}
-	items, total, more, err := s.cards.DeckSearch(ctx, params.Query, params.Exact, position, s.pageSize)
+	items, next, err := s.cards.DeckSearch(ctx, params.Query, params.Exact, position, s.pageSize)
 	if err != nil {
 		return model.DeckCandidatePage{}, safeError(err)
 	}
-	page := model.DeckCandidatePage{Items: items, Total: total}
-	if more {
-		last := items[len(items)-1]
-		cursor, err := encodeCursor("deck_cards", fingerprint, cursorPosition{Name: strings.ToLower(last.Name), OracleID: last.OracleID})
+	page := model.DeckCandidatePage{Items: items}
+	if next != nil {
+		cursor, err := encodeCursor("deck_cards", fingerprint, cursorPosition{PrintingUUID: next.PrintingUUID})
 		if err != nil {
 			return model.DeckCandidatePage{}, safeError(err)
 		}

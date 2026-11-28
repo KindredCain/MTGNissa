@@ -113,7 +113,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** @description Cursor-paginated global search, deduplicated by Oracle. Names use literal substring matching on flavor names or printed names in any language and prefer matched versions. Unsupported syntax falls back as a whole to literal name search. Use the returned version, images and order. Zero matches returns empty items. */
+    /** @description Evaluate the complete expression on each language printing and its face. Page by matched printing UUID ascending without Oracle deduplication or a total count. Hydrate current-page same-language main entries, translated names and images in one batch query, preserving duplicates. Cursors use the matched UUID before mapping. Names match printed or flavor names; unsupported syntax falls back as a whole to literal name search. */
     get: operations["get_search"];
     put?: never;
     post?: never;
@@ -352,7 +352,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** @description Read-only printed-name search for add-card candidates, using substring matching by default or whole-name equality with exact=true. Blank input queries all supported candidates. Results are deduplicated by Oracle and use global-search display rules, preserving matched versions and languages. Fetch uncached context on first add to select the personal deck version and obtain editing data. */
+    /** @description Read-only printed-name substring search, or whole-name equality with exact=true; blank input adds no name restriction. Page by matched printing UUID ascending without Oracle deduplication or a total count. Hydrate current-page same-language main entries and names, preserving duplicates. Fetch uncached context on first add to select the personal deck version. */
     get: operations["get_decks_deck_id_cards_search"];
     put?: never;
     post?: never;
@@ -886,7 +886,6 @@ export interface components {
     };
     DeckCandidatePageResponse: {
       items: components["schemas"]["DeckCandidateResponse"][];
-      total: number;
       next_cursor: string | null;
     };
     DeckNameSuggestionResponse: {
@@ -961,13 +960,18 @@ export interface components {
       total_items: number;
       total_pages: number;
     };
+    SearchCardResponse: {
+      /** Format: uuid */
+      printing_uuid: string;
+      display_name: string;
+      images: components["schemas"]["CardImagesResponse"];
+    };
     SearchPageResponse: {
       input: string;
       /** @enum {string} */
       mode: "syntax" | "name";
       executed_query: string;
-      items: components["schemas"]["CardSummaryResponse"][];
-      total: number;
+      items: components["schemas"]["SearchCardResponse"][];
       next_cursor: string | null;
     };
     SetOptionsResponse: {

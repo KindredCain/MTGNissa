@@ -270,7 +270,14 @@ export function AddCards({
             )}
         </div>
         <button disabled={searching}>搜索</button>
-        <span>找到 {list.data?.pages[0].total ?? 0} 张</span>
+        <span>
+          已加载{" "}
+          {list.data?.pages.reduce(
+            (count, page) => count + page.items.length,
+            0,
+          ) ?? 0}{" "}
+          张
+        </span>
       </form>
       <div
         className={styles.results}
@@ -281,9 +288,9 @@ export function AddCards({
       >
         {list.data?.pages
           .flatMap((page) => page.items)
-          .map((item) => (
+          .map((item, index) => (
             <Candidate
-              key={item.oracle_id ?? item.printing_uuid}
+              key={`${item.printing_uuid}:${index}`}
               item={item}
               deck_id={deck_id}
               session={session}

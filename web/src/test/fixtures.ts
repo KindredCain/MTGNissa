@@ -33,6 +33,10 @@ export function card(
     ...overrides,
   };
 }
+export function search_card(index = 1): DTO<"SearchCardResponse"> {
+  const { printing_uuid, display_name, images } = card(index);
+  return { printing_uuid, display_name, images };
+}
 export function card_face(
   index = 1,
   overrides: Partial<DTO<"CardFaceResponse">> = {},

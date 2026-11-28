@@ -16,20 +16,19 @@ import (
 )
 
 type searchStore interface {
-	Search(context.Context, model.SearchQuery, *store.SearchPosition, int) ([]model.CardSummary, int64, bool, error)
+	Search(context.Context, model.SearchQuery, *store.SearchPosition, int) ([]model.SearchCard, *store.SearchPosition, error)
 }
 
-// Service parses complete global queries and coordinates stable representative-card pages.
+// Service parses complete global queries and coordinates printing-based search pages.
 type Service struct {
 	store    searchStore
 	pageSize int
 }
 
 type cursorPayload struct {
-	Version     int    `json:"v"`
-	Fingerprint string `json:"f"`
-	Name        string `json:"name"`
-	OracleID    string `json:"oracle_id"`
+	Version      int    `json:"v"`
+	Fingerprint  string `json:"f"`
+	PrintingUUID string `json:"printing_uuid"`
 }
 
 // NewService creates a global search service using the shared Card DB store.
@@ -49,17 +48,16 @@ func (s *Service) List(ctx context.Context, params model.SearchParams) (model.Se
 		}
 		position = &decoded
 	}
-	items, total, more, err := s.store.Search(ctx, query, position, s.pageSize)
+	items, next, err := s.store.Search(ctx, query, position, s.pageSize)
 	if err != nil {
 		return model.SearchPage{}, apperror.Wrap(apperror.CodeDependencyUnavailable, "card search is temporarily unavailable", err)
 	}
-	result := model.SearchPage{Input: query.Input, Mode: query.Mode, ExecutedQuery: query.ExecutedQuery, Items: append([]model.CardSummary{}, items...), Total: total}
-	if more {
-		if len(items) == 0 || items[len(items)-1].OracleID == nil {
+	result := model.SearchPage{Input: query.Input, Mode: query.Mode, ExecutedQuery: query.ExecutedQuery, Items: append([]model.SearchCard{}, items...)}
+	if next != nil {
+		if len(items) == 0 || !model.ValidUUID(next.PrintingUUID) {
 			return model.SearchPage{}, apperror.New(apperror.CodeInternalError, "search pagination boundary is unavailable")
 		}
-		last := items[len(items)-1]
-		raw, err := json.Marshal(cursorPayload{Version: 1, Fingerprint: fingerprint, Name: strings.ToLower(last.Name), OracleID: *last.OracleID})
+		raw, err := json.Marshal(cursorPayload{Version: 2, Fingerprint: fingerprint, PrintingUUID: next.PrintingUUID})
 		if err != nil {
 			return model.SearchPage{}, apperror.Wrap(apperror.CodeInternalError, "could not create search cursor", err)
 		}
@@ -91,8 +89,8 @@ func decodeCursor(value, fingerprint string) (store.SearchPosition, error) {
 		return store.SearchPosition{}, invalid
 	}
 	var extra any
-	if !errors.Is(decoder.Decode(&extra), io.EOF) || payload.Version != 1 || payload.Fingerprint != fingerprint || !model.ValidUUID(payload.OracleID) || strings.ContainsRune(payload.Name, 0) {
+	if !errors.Is(decoder.Decode(&extra), io.EOF) || payload.Version != 2 || payload.Fingerprint != fingerprint || !model.ValidUUID(payload.PrintingUUID) {
 		return store.SearchPosition{}, invalid
 	}
-	return store.SearchPosition{Name: payload.Name, OracleID: payload.OracleID}, nil
+	return store.SearchPosition{PrintingUUID: payload.PrintingUUID}, nil
 }

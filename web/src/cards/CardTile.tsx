@@ -2,14 +2,14 @@ import { useState, type ReactNode, type Ref } from "react";
 import { Link } from "react-router";
 import { CardImage } from "./CardImage";
 import { CardPreview } from "./CardPreview";
-import type { Card } from "./model";
+import type { CardVisual } from "./model";
 import styles from "./cards.module.css";
 import { Icon } from "../ui/Icon";
 export function CardTile({
   card,
   children,
 }: {
-  card: Card;
+  card: CardVisual;
   children?: ReactNode;
 }) {
   const [back, setBack] = useState(false);
@@ -45,14 +45,23 @@ export function CardTile({
 export function CardGrid({
   cards,
   grid_ref,
+  allow_duplicates = false,
 }: {
-  cards: Card[];
+  cards: CardVisual[];
   grid_ref?: Ref<HTMLDivElement>;
+  allow_duplicates?: boolean;
 }) {
   return (
     <div className={styles.grid} ref={grid_ref}>
-      {cards.map((card) => (
-        <CardTile key={card.printing_uuid} card={card} />
+      {cards.map((card, index) => (
+        <CardTile
+          key={
+            allow_duplicates
+              ? `${card.printing_uuid}:${index}`
+              : card.printing_uuid
+          }
+          card={card}
+        />
       ))}
     </div>
   );

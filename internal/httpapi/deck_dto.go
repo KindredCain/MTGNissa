@@ -162,7 +162,6 @@ type deckCandidateResponse struct {
 
 type deckCandidatePageResponse struct {
 	Items      []deckCandidateResponse `json:"items"`
-	Total      int64                   `json:"total"`
 	NextCursor *string                 `json:"next_cursor"`
 }
 
@@ -243,7 +242,7 @@ func newDeckPage(page model.DeckPage) deckPageResponse {
 }
 
 func newDeckCandidates(page model.DeckCandidatePage) deckCandidatePageResponse {
-	result := deckCandidatePageResponse{Items: []deckCandidateResponse{}, Total: page.Total, NextCursor: page.NextCursor}
+	result := deckCandidatePageResponse{Items: []deckCandidateResponse{}, NextCursor: page.NextCursor}
 	for _, item := range page.Items {
 		result.Items = append(result.Items, deckCandidateResponse{PrintingUUID: item.PrintingUUID, OracleID: item.OracleID, DisplayName: item.DisplayName})
 	}

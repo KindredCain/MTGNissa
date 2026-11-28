@@ -14,11 +14,11 @@ import (
 )
 
 type cursorPosition struct {
-	ID       uint64    `json:"id"`
-	Name     string    `json:"name"`
-	Time     time.Time `json:"time"`
-	Count    uint64    `json:"count"`
-	OracleID string    `json:"oracle_id"`
+	ID           uint64    `json:"id"`
+	Name         string    `json:"name"`
+	Time         time.Time `json:"time"`
+	Count        uint64    `json:"count"`
+	PrintingUUID string    `json:"printing_uuid,omitempty"`
 }
 
 type cursorPayload struct {
@@ -58,7 +58,7 @@ func decodeCursor(value, fingerprint, kind string) (cursorPosition, error) {
 	if decoder.Decode(&extra) != io.EOF || payload.Version != 1 || payload.Kind != kind || payload.Fingerprint != fingerprint {
 		return cursorPosition{}, invalid
 	}
-	if kind == "decks" && payload.Position.ID == 0 || kind == "deck_cards" && !model.ValidUUID(payload.Position.OracleID) {
+	if kind == "decks" && payload.Position.ID == 0 || kind == "deck_cards" && !model.ValidUUID(payload.Position.PrintingUUID) {
 		return cursorPosition{}, invalid
 	}
 	return payload.Position, nil

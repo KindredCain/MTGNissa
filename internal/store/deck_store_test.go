@@ -57,41 +57,29 @@ func TestDeckListSQLPagination(t *testing.T) {
 	}
 }
 
-func TestDeckSearchSQLMatching(t *testing.T) {
+func TestDeckSearchPagesPrintingsForContainsExactAndEmptyQueries(t *testing.T) {
 	for _, exact := range []bool{false, true} {
-		query, args, err := deckSearchRepresentatives("50%_=", exact).ToSQL()
+		query, args, err := deckSearchPrintings("50%_=", exact, &SearchPosition{PrintingUUID: "last"}, 10).ToSQL()
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, fragment := range []string{"MIN(`p`.`uuid`)", "GROUP BY `c`.`oracle_id`", "`c`.`oracle_id` IS NOT NULL", "`main`.`face_index` IN", "`printing`.`language_code`"} {
-			if !strings.Contains(query, fragment) {
-				t.Fatalf("missing matched version rule %q: %s", fragment, query)
-			}
-		}
-		if strings.Contains(query, "COUNT(") || strings.Contains(query, "flavor_name") || strings.Contains(query, "card_translation") || strings.Contains(query, "LIMIT") {
-			t.Fatalf("matching must only collect lightweight candidates once: %s", query)
-		}
-		value := "%50=%=_==%"
+		want := []any{"", "%50=%=_==%", "last", int64(11)}
+		fragment := "`p`.`printed_name` LIKE ? ESCAPE '='"
 		if exact {
-			value = "50%_="
-			if strings.Contains(query, " LIKE ") || !strings.Contains(query, "`p`.`printed_name` = ?") {
-				t.Fatalf("suggestion click must match the whole printed name: %s", query)
-			}
-		} else if strings.Count(query, " LIKE ") != 1 {
-			t.Fatalf("manual contains matching must occur once: %s", query)
+			want[1] = "50%_="
+			fragment = "`p`.`printed_name` = ?"
 		}
-		found := false
-		for _, arg := range args {
-			if arg == value {
-				found = true
-			}
+		if !strings.Contains(query, fragment) || !strings.Contains(query, "ORDER BY `p`.`uuid` ASC LIMIT ?") || !reflect.DeepEqual(args, want) {
+			t.Fatalf("exact=%v SQL=%s args=%#v", exact, query, args)
 		}
-		if !found {
-			t.Fatalf("missing bound name value %q: %#v", value, args)
+		for _, forbidden := range []string{"GROUP BY", "MIN(", "DISTINCT", "COUNT(", "card_translation"} {
+			if strings.Contains(query, forbidden) {
+				t.Fatalf("unnecessary candidate work: %s", query)
+			}
 		}
 	}
-	query, _, err := deckSearchRepresentatives("", false).ToSQL()
-	if err != nil || strings.Contains(query, "printed_name") || !strings.Contains(query, "MIN(`c`.`scryfall_id`)") {
-		t.Fatalf("blank search must retain the global default representative: %s error=%v", query, err)
+	query, args, err := deckSearchPrintings("", false, nil, 10).ToSQL()
+	if err != nil || strings.Contains(query, "printed_name") || strings.Contains(query, " > ") || !reflect.DeepEqual(args, []any{"", int64(11)}) {
+		t.Fatalf("empty first page SQL=%s args=%#v error=%v", query, args, err)
 	}
 }

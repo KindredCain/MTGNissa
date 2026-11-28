@@ -1,7 +1,68 @@
 import { test, expect } from "@playwright/test";
 import { mock_api } from "./mock-api";
-import { context, detail, uuid } from "../src/test/fixtures";
+import { context, detail, search_card, uuid } from "../src/test/fixtures";
 import { context_card } from "../src/decks/model";
+
+test("global search preserves repeated display entries across cursor pages", async ({
+  page,
+}) => {
+  await mock_api(page);
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (/same key|unique.*key/i.test(message.text()))
+      errors.push(message.text());
+  });
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const cursors: (string | null)[] = [];
+  await page.route("**/api/v1/search?**", async (route) => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    cursors.push(cursor);
+    if (cursor !== null) await pending;
+    await route.fulfill({
+      json: {
+        status: 200,
+        error: null,
+        request_id: "printing-page",
+        data: {
+          input: "repeat",
+          mode: "name",
+          executed_query: "repeat",
+          items:
+            cursor === null ? [search_card(), search_card()] : [search_card()],
+          next_cursor: cursor === null ? "opaque-matched-printing" : null,
+        },
+      },
+    });
+  });
+  await page.goto("/search?q=repeat");
+  try {
+    await expect(
+      page.getByRole("link", { name: "查看测试卡牌 1", exact: true }),
+    ).toHaveCount(2);
+    await expect(
+      page.getByText("已加载 2 张卡牌", { exact: true }),
+    ).toBeVisible();
+  } finally {
+    release();
+  }
+  await page.evaluate(() =>
+    window.scrollTo(0, document.documentElement.scrollHeight),
+  );
+  await expect(
+    page.getByRole("link", { name: "查看测试卡牌 1", exact: true }),
+  ).toHaveCount(3);
+  await expect(
+    page.getByText("已加载 3 张卡牌", { exact: true }),
+  ).toBeVisible();
+  expect(cursors).toContain(null);
+  expect(cursors.filter((cursor) => cursor !== null)).toEqual([
+    "opaque-matched-printing",
+  ]);
+  expect(errors).toEqual([]);
+});
 
 test("global search navigates before loading from any page", async ({
   page,
@@ -1102,7 +1163,6 @@ test("add-card previews read the front face from the new candidate contract", as
               display_name: candidate.card.display_name,
             },
           ],
-          total: 1,
           next_cursor: null,
         },
         error: null,
@@ -1153,7 +1213,6 @@ for (const kind of ["detail", "edit", "add"] as const) {
                   display_name: candidate.card.display_name,
                 },
               ],
-              total: 1,
               next_cursor: null,
             },
             error: null,

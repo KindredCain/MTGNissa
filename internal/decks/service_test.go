@@ -454,6 +454,35 @@ func TestNoopDefinitionStandardCodeAndUnicodeCopyName(t *testing.T) {
 	}
 }
 
+func TestDeckSearchCursorsUseMatchedPrintingAndBindScope(t *testing.T) {
+	matched := "00000000-0000-4000-8000-000000000003"
+	fingerprint := cursorFingerprint("deck_cards", 1, "name", "exact")
+	cursor, err := encodeCursor("deck_cards", fingerprint, cursorPosition{PrintingUUID: matched})
+	if err != nil {
+		t.Fatal(err)
+	}
+	position, err := decodeCursor(cursor, fingerprint, "deck_cards")
+	if err != nil || position.PrintingUUID != matched {
+		t.Fatalf("matched printing boundary=%+v error=%v", position, err)
+	}
+	for _, fingerprint := range []string{
+		cursorFingerprint("deck_cards", 1, "name", "contains"),
+		cursorFingerprint("deck_cards", 2, "name", "exact"),
+		cursorFingerprint("deck_cards", 1, "other", "exact"),
+	} {
+		if _, err := decodeCursor(cursor, fingerprint, "deck_cards"); err == nil {
+			t.Fatal("candidate cursor accepted a changed mode, deck or query")
+		}
+	}
+	invalid, err := encodeCursor("deck_cards", fingerprint, cursorPosition{Name: "old name"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeCursor(invalid, fingerprint, "deck_cards"); err == nil {
+		t.Fatal("candidate cursor accepted a missing printing UUID")
+	}
+}
+
 func TestDeckCursorsBindScope(t *testing.T) {
 	date := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	a := model.SavedDeck{ID: 2, Name: "Same", CreatedAt: date, UpdatedAt: date,

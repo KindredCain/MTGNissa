@@ -95,7 +95,8 @@ Set、全局卡牌搜索、我的卡牌、愿望单、卡组列表和增加卡�
 - 游标绑定生成它的搜索、筛选、合并和排序条件；条件改变后必须丢弃旧游标。
 - `next_cursor = null` 表示已经加载完毕。
 - 单批数量由服务端配置和联调结果确定，本契约不允许客户端指定 `limit`。
-- 无结果返回 `200`、空 `items`、`total = 0` 和 `next_cursor = null`。
+- 无结果返回 `200`、空 `items` 和 `next_cursor = null`；提供总数的端点同时返回 `total = 0`。
+- 全局搜索和增加卡牌搜索不返回 `total`，其余端点沿用上述结构。
 
 普通 Set 卡牌列表一次返回当前 Set、语言和名称关键字下的完整轻量结果，Token Set 一次返回完整轻量印刷项；两者不使用服务端游标，卡图按前端本地批次渲染。名称联想只返回最多 5 项，不分页。Set 索引的游标仅对顶层父系列分页，具体分组规则见 5.2。操作日志使用固定每页 10 条的页码分页，不使用游标。
 
@@ -138,7 +139,7 @@ rarity: common | uncommon | rare | mythic | special | bonus
 }
 ```
 
-`CardSummaryDTO` 是卡牌列表、搜索结果和卡组卡图共同使用的轻量展示对象：
+`CardSummaryDTO` 是普通卡牌列表和卡组卡图使用的轻量展示对象；全局搜索使用 6.1 的精简项：
 
 ```json
 {
@@ -208,7 +209,7 @@ rarity: common | uncommon | rare | mythic | special | bonus
 
 所有 DTO 属性本身都必须出现；“可空”只表示属性值可以为 `null`，不表示可以省略属性。空集合使用 `[]`，不得以 `null` 代替。具名字段表优先于示例；没有单独字段表的端点以成功示例中的全部键作为完整属性集，JSON 值类型即字段类型，只有示例明确使用 `null` 或正文明确声明可空的字段才允许 `null`。示例中的 `...` 只是字符串内容缩写，不表示省略属性；空 `items` 只表示合法零结果，其元素类型由相邻正文指定。
 
-`CardSummaryDTO` 的 `cmc`、`mana_cost` 和 `colors` 使用当前具体印刷的主牌面记录：普通单面牌取 `face_index = -1`，多牌面牌取 `face_index = 0`。基础卡面的多个牌面可能共享 `mtgnissa_card.scryfall_id`，必须按 `face_index` 组织，不能随机选行或合并这些字段。该规则只约束摘要、筛选和排序使用的单组属性，不改变全局搜索在逻辑卡层“任一牌面满足单个条件”的语义。翻译通过当前 `mtgnissa_card.uuid -> card_translation.card_id`、`card_oracle_translation_mapping -> oracle_translation` 和风味翻译映射取得，逐字段沿用既有优先级，中文缺失时回退对应英文；Oracle 标签经 `oracle_tag_mapping` 关联，不混合多个牌面的翻译。
+`CardSummaryDTO` 的 `cmc`、`mana_cost` 和 `colors` 使用当前具体印刷的主牌面记录：普通单面牌取 `face_index = -1`，多牌面牌取 `face_index = 0`。基础卡面的多个牌面可能共享 `mtgnissa_card.scryfall_id`，必须按 `face_index` 组织，不能随机选行或合并这些字段。全局搜索条件按实际命中牌面取值，其列表不返回这些摘要属性。翻译通过当前 `mtgnissa_card.uuid -> card_translation.card_id`、`card_oracle_translation_mapping -> oracle_translation` 和风味翻译映射取得，逐字段沿用既有优先级，中文缺失时回退对应英文；Oracle 标签经 `oracle_tag_mapping` 关联，不混合多个牌面的翻译。
 
 ### 2.6 输入边界
 
@@ -532,7 +533,7 @@ rarity: common | uncommon | rare | mythic | special | bonus
 
 ### 6.1 `GET /api/v1/search`
 
-该接口独立承载全局名称查询、完整语法解析、条件组合、去重、稳定排序和游标分页，不属于普通卡牌列表接口。
+该接口独立承载全局名称查询、完整语法解析、条件组合、稳定排序和游标分页，不属于普通卡牌列表接口。
 
 查询参数：`q` 必填，`cursor` 可选。
 
@@ -544,7 +545,6 @@ rarity: common | uncommon | rare | mythic | special | bonus
   "mode": "syntax",
   "executed_query": "otag:\"tutor\"",
   "items": [],
-  "total": 0,
   "next_cursor": null
 }
 ```
@@ -552,11 +552,11 @@ rarity: common | uncommon | rare | mythic | special | bonus
 - `mode` 为 `syntax` 或 `name`。
 - 只有完整识别首版语法时才使用 `syntax`；否则将完整输入按风味名或任意语言印刷名模糊查询并返回 `name`，不得返回语法错误。
 - 名称模式及语法 `name:` 对 `mtgnissa_card.flavor_name` 或任意语言的 `mtgnissa_card_printing.printed_name` 作文字包含匹配；语言印刷通过 `card_uuid = mtgnissa_card.uuid` 关联，只保留非空 `oracle_id`。
-- 各原子条件在 Oracle 层独立判断：牌面属性由任一牌面满足即可，印刷属性由任一印刷满足即可。隐式 `AND`、`OR` 及括号在 Oracle 层组合，不要求同一牌面或印刷满足全部条件。名称候选仅由满足组合表达式的分支贡献。
-- 结果按所选主牌面英文名不区分大小写 A–Z、`oracle_id ASC` 排序并分页；游标编码该复合位置，`oracle_id` 作为只读属性返回。同一 Oracle 只返回一项。
-- 展示版本优先选印刷名命中，多个命中按语言行 `uuid ASC` 取首项并保留语言；否则选风味名命中，按基础卡面 `uuid ASC` 取首项。副牌面命中归一到同印刷、同语言主牌面。无名称条件，或 OR 中仅由非名称分支命中时，代表基础印刷仍按 `scryfall_id ASC` 选择。
-- 单面主牌面为 `face_index = -1`，多牌面为 `0`。未指定命中语言时，语言入口按 `scryfall_language.sort_order ASC, language_code ASC, uuid ASC` 选取。有名称条件时卡图与详情使用同一语言印刷，图片缺失按普通规则回退；无名称条件时保持基础印刷卡图。缺少主牌面语言入口返回 `503 dependency_unavailable`，不以基础卡面 UUID 代替 `printing_uuid`。
-- 版本选择及当前页摘要使用集合或批量查询，不逐项追加查询；前端直接使用返回的版本与顺序。
+- 原子条件针对当前语言印刷及其关联的基础牌面判断，按隐式 `AND`、`OR` 及括号组合，不跨牌面或印刷拼接条件。名称匹配当前 `printed_name` 或当前牌面的 `flavor_name`；标签通过当前牌面的 Oracle 身份判断。
+- 按实际命中的语言印刷 `uuid ASC` 排序和游标分页，不按 Oracle 去重，不返回总数；不同版本、语言和牌面命中可产生重复展示项。
+- 只补齐当前页展示数据；副牌面命中映射到同印刷、同语言主牌面的 `printing_uuid`，保留命中顺序及重复项，不再选择跨版本代表。游标记录映射前本页最后一个命中的印刷 UUID，而非展示入口。
+- 单面主牌面为 `face_index = -1`，多牌面为 `0`；卡图、详情和气泡使用同语言主牌面入口，图片缺失沿用普通回退规则。缺少该语言主牌面入口返回 `503 dependency_unavailable`，不替换语言或版本。
+- `items[]` 每项仅返回 `printing_uuid: UUID`、`display_name: string` 和 `images: CardImageDTO`。前端保持顺序和重复项。
 - 全局搜索只以具有非空 `oracle_id` 的卡牌为逻辑结果；`oracle_id = null` 的记录不进入全局名称或语法搜索结果。具体 Set 卡牌列表仍可按 `printing_uuid` 展示这类记录。
 
 ## 7. 收藏与愿望单
@@ -1024,13 +1024,13 @@ counted_total
 
 ### 8.8 `GET /api/v1/decks/{deck_id}/cards/search`
 
-查询参数：`q`、`exact`、`cursor` 均可选，不接受 `limit`。`q` 去除首尾空白后最长 512 个 Unicode 字符，无最小长度限制；空白或省略表示不加名称条件。名称匹配 `mtgnissa_card_printing.printed_name`，`exact` 默认 `false`，使用文字包含匹配；联想点击传 `exact=true`，按完整名称不区分大小写等值匹配。结果仅包含非空 Oracle 并按 Oracle 去重。`deck_id` 不存在返回 `404 deck_not_found`。
+查询参数：`q`、`exact`、`cursor` 均可选，不接受 `limit`。`q` 去除首尾空白后最长 512 个 Unicode 字符，无最小长度限制；空白或省略表示不加名称条件。名称匹配 `mtgnissa_card_printing.printed_name`，`exact` 默认 `false`，使用文字包含匹配；联想点击传 `exact=true`，按完整名称不区分大小写等值匹配。结果仅包含非空 Oracle，不按 Oracle 去重。`deck_id` 不存在返回 `404 deck_not_found`。
 
 正式搜索只在点击“搜索”按钮或点击名称联想项时主动触发；输入变化本身只可能请求 8.10 的 `q%` 联想，不自动请求本接口。按钮不受联想最小长度限制；重复提交同一查询期间锁定按钮。关键字变化后尚未提交时继续保留上次正式结果，新查询成功后替换结果、更新计数并重置结果视口。
 
-响应使用通用游标结构，`total` 是名称条件下按 `oracle_id` 去重后的完整数量；每项为 `DeckCardCandidateDTO`，仅包含必填的 `oracle_id: UUID`、`printing_uuid: UUID` 和 `display_name: string`。候选展示沿用全局搜索规则，保留名称命中的版本和语言，返回主牌面 `printing_uuid`；空关键字沿用全局无名称条件的代表版本规则。卡组的个人展示版本在首次加入时由上下文接口选择。按候选主牌面英文名不区分大小写 A–Z、`oracle_id ASC` 排序并生成绑定关键字和 `exact` 模式的游标；前端使用 `oracle_id` 判断主牌中是否已存在该卡。空 Oracle 卡不返回，也不得通过上下文、导入或保存绕过限制。
+响应包含 `items` 和 `next_cursor`，不返回 `total`；每项为 `DeckCardCandidateDTO`，仅包含必填的 `oracle_id: UUID`、`printing_uuid: UUID` 和 `display_name: string`。按实际命中的语言印刷 `uuid ASC` 分页，游标绑定关键字和 `exact`，记录主牌面映射前的位置。当前页保留命中语言、顺序和重复项，副牌面映射为同印刷、同语言主牌面入口；空关键字使用相同分页规则。卡组个人展示版本仍在首次加入时由上下文接口选择，同一 Oracle 加入主牌时累加数量。
 
-候选仅查询身份和列表名称。气泡触发后按 `printing_uuid` 请求 8.8.1 的卡图及说明；缓存限于当前弹窗和本次正式搜索，提交搜索（包括相同搜索和联想点击）或关闭弹窗时清空，续页保留，失败请求可重试。用户首次点击某个尚无编辑上下文的候选项“加入”时，前端先以该项 `oracle_id` 调用下述批量上下文接口；成功后把牌加入本地编辑态，失败时不加入并打开统一错误弹窗。已经缓存上下文的逻辑卡再次加入时不重复请求。
+气泡触发后按 `printing_uuid` 请求 8.8.1 的卡图及说明；缓存限于当前弹窗和本次正式搜索，提交搜索（包括相同搜索和联想点击）或关闭弹窗时清空，续页保留，失败请求可重试。用户首次点击某个尚无编辑上下文的候选项“加入”时，前端先以该项 `oracle_id` 调用下述批量上下文接口；成功后把牌加入本地编辑态，失败时不加入并打开统一错误弹窗。已经缓存上下文的逻辑卡再次加入时不重复请求。
 
 ### 8.8.1 `GET /api/v1/decks/{deck_id}/cards/{printing_uuid}/preview`
 

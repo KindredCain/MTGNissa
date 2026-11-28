@@ -550,7 +550,7 @@
             }
           }
         },
-        "description": "Cursor-paginated global search, deduplicated by Oracle. Names use literal substring matching on flavor names or printed names in any language and prefer matched versions. Unsupported syntax falls back as a whole to literal name search. Use the returned version, images and order. Zero matches returns empty items."
+        "description": "Evaluate the complete expression on each language printing and its face. Page by matched printing UUID ascending without Oracle deduplication or a total count. Hydrate current-page same-language main entries, translated names and images in one batch query, preserving duplicates. Cursors use the matched UUID before mapping. Names match printed or flavor names; unsupported syntax falls back as a whole to literal name search."
       }
     },
     "/api/v1/cards/{printing_uuid}/collection_adjustments": {
@@ -2342,7 +2342,7 @@
             }
           }
         },
-        "description": "Read-only printed-name search for add-card candidates, using substring matching by default or whole-name equality with exact=true. Blank input queries all supported candidates. Results are deduplicated by Oracle and use global-search display rules, preserving matched versions and languages. Fetch uncached context on first add to select the personal deck version and obtain editing data."
+        "description": "Read-only printed-name substring search, or whole-name equality with exact=true; blank input adds no name restriction. Page by matched printing UUID ascending without Oracle deduplication or a total count. Hydrate current-page same-language main entries and names, preserving duplicates. Fetch uncached context on first add to select the personal deck version."
       }
     },
     "/api/v1/decks/{deck_id}/cards/name_suggestions": {
@@ -4693,10 +4693,6 @@
               "$ref": "#/components/schemas/DeckCandidateResponse"
             }
           },
-          "total": {
-            "type": "integer",
-            "minimum": 0
-          },
           "next_cursor": {
             "anyOf": [
               {
@@ -4710,7 +4706,6 @@
         },
         "required": [
           "items",
-          "total",
           "next_cursor"
         ]
       },
@@ -5019,6 +5014,27 @@
           "total_pages"
         ]
       },
+      "SearchCardResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "printing_uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "images": {
+            "$ref": "#/components/schemas/CardImagesResponse"
+          }
+        },
+        "required": [
+          "printing_uuid",
+          "display_name",
+          "images"
+        ]
+      },
       "SearchPageResponse": {
         "type": "object",
         "additionalProperties": false,
@@ -5039,12 +5055,8 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/CardSummaryResponse"
+              "$ref": "#/components/schemas/SearchCardResponse"
             }
-          },
-          "total": {
-            "type": "integer",
-            "minimum": 0
           },
           "next_cursor": {
             "anyOf": [
@@ -5062,7 +5074,6 @@
           "mode",
           "executed_query",
           "items",
-          "total",
           "next_cursor"
         ]
       },

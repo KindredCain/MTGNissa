@@ -6,7 +6,7 @@ type SearchParams struct {
 	Cursor string
 }
 
-// SearchCondition is one validated atomic predicate evaluated at Oracle set scope.
+// SearchCondition is one validated predicate on the current printing and face.
 type SearchCondition struct {
 	Field      string
 	Operator   string
@@ -18,7 +18,7 @@ type SearchCondition struct {
 	Multicolor bool
 }
 
-// SearchExpression combines atomic Oracle sets with conjunction or disjunction.
+// SearchExpression combines printing predicates with conjunction or disjunction.
 type SearchExpression struct {
 	Kind      string
 	Condition SearchCondition
@@ -34,12 +34,18 @@ type SearchQuery struct {
 	Expression    *SearchExpression
 }
 
-// SearchPage contains representative printings for a global Oracle search batch.
+// SearchCard contains only the entry, display name, and images needed by search tiles.
+type SearchCard struct {
+	PrintingUUID string
+	DisplayName  string
+	Images       CardImages
+}
+
+// SearchPage contains hydrated printing matches and an optional continuation cursor.
 type SearchPage struct {
 	Input         string
 	Mode          string
 	ExecutedQuery string
-	Items         []CardSummary
-	Total         int64
+	Items         []SearchCard
 	NextCursor    *string
 }

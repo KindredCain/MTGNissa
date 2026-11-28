@@ -177,10 +177,14 @@ func TestDeckResponsesKeepEveryFaceWithoutFirstFaceSummaries(t *testing.T) {
 }
 
 func TestDeckCandidatesContainOnlyListIdentityAndName(t *testing.T) {
-	page := newDeckCandidates(model.DeckCandidatePage{Items: []model.DeckCandidate{{PrintingUUID: "printing", OracleID: "oracle", Name: "Internal sorting name", DisplayName: "Display name"}}})
+	page := newDeckCandidates(model.DeckCandidatePage{Items: []model.DeckCandidate{{PrintingUUID: "printing", OracleID: "oracle", DisplayName: "Display name"}}})
 	raw, err := json.Marshal(page.Items[0])
 	if err != nil || string(raw) != `{"printing_uuid":"printing","oracle_id":"oracle","display_name":"Display name"}` {
 		t.Fatalf("candidate response contains unexpected fields: %s error=%v", raw, err)
+	}
+	raw, err = json.Marshal(page)
+	if err != nil || strings.Contains(string(raw), `"total"`) {
+		t.Fatalf("candidate page returned a full-result count: %s error=%v", raw, err)
 	}
 }
 

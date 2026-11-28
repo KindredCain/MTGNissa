@@ -578,10 +578,10 @@ test("add-card preview follows its focused name while results scroll", async ({
         request_id: "preview-test",
         data: {
           items: Array.from({ length: 30 }, (_, index) => ({
-            card: card(index + 1),
-            faces: context(index + 1).faces,
+            printing_uuid: card(index + 1).printing_uuid,
+            oracle_id: card(index + 1).oracle_id,
+            display_name: card(index + 1).display_name,
           })),
-          total: 30,
           next_cursor: null,
         },
       },

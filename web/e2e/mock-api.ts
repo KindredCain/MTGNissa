@@ -7,6 +7,7 @@ import {
   detail,
   options,
   set_item,
+  search_card,
   uuid,
 } from "../src/test/fixtures";
 import type { DTO } from "../src/api/client";
@@ -123,8 +124,7 @@ export async function mock_api(page: Page) {
         input: url.searchParams.get("q"),
         mode: "syntax",
         executed_query: url.searchParams.get("q"),
-        items: [card()],
-        total: 1,
+        items: [search_card()],
         next_cursor: null,
       };
     else if (
@@ -304,7 +304,6 @@ export async function mock_api(page: Page) {
             display_name: card(2).display_name,
           },
         ],
-        total: 1,
         next_cursor: null,
       };
     else if (endpoint.endsWith("/card_contexts")) {

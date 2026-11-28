@@ -6,6 +6,10 @@ import {
   rarity_names,
 } from "../shared/display-names";
 export type Card = DTO<"CardSummaryResponse">;
+export type CardVisual = Pick<
+  Card,
+  "printing_uuid" | "display_name" | "images"
+>;
 export const color_options: Option[] = [
   { value: "W", label: color_names.W },
   { value: "U", label: color_names.U },

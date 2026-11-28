@@ -70,15 +70,18 @@ type languageRow struct {
 
 // Translation lookups are correlated by indexed card UUID. Do not join global
 // GROUP BY derived tables here: older MySQL versions materialize the full mapping.
-const cardFaceNameColumns = `
- c.scryfall_id AS source_id,
- c.face_index, NULLIF(c.oracle_id, '') AS oracle_id, c.name,
- COALESCE(NULLIF(c.face_name, ''), c.name) AS face_name,
+const cardDisplayNameColumn = `
  COALESCE(NULLIF(ct.face_name, ''), NULLIF(ct.name, ''),
   (SELECT MIN(NULLIF(t.translated_name, '')) FROM card_oracle_translation_mapping m
    JOIN oracle_translation t ON t.face_oracle_id=m.face_oracle_id WHERE m.card_uuid=c.uuid),
   NULLIF(c.face_name, ''), c.name) AS display_name
 `
+
+const cardFaceNameColumns = `
+ c.scryfall_id AS source_id,
+ c.face_index, NULLIF(c.oracle_id, '') AS oracle_id, c.name,
+ COALESCE(NULLIF(c.face_name, ''), c.name) AS face_name,
+` + cardDisplayNameColumn
 
 const cardFaceSummaryColumns = cardFaceNameColumns + `,
  c.cmc, c.mana_cost, c.colors_mask, c.layout, ly.face_category, c.rarity, c.collector_number, c.released_at

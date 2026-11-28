@@ -13,7 +13,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type DTO } from "../api/client";
 import { useHoverPreview } from "../ui/preview";
 import { CardFaceText, CardTextPreview } from "./CardTextPreview";
-import type { Card } from "./model";
+import type { CardVisual } from "./model";
 
 const PreviewScope = createContext<{
   active: string | null;
@@ -33,7 +33,7 @@ export function CardPreview({
   back,
   children,
 }: {
-  card: Card;
+  card: CardVisual;
   back: boolean;
   children: ReactNode;
 }) {
@@ -110,7 +110,7 @@ export function CardPreview({
   );
 }
 
-function PreviewContent({ card, back }: { card: Card; back: boolean }) {
+function PreviewContent({ card, back }: { card: CardVisual; back: boolean }) {
   const client = useQueryClient();
   const query = useQuery({
     queryKey: ["card_preview", card.printing_uuid],

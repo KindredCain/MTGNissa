@@ -189,135 +189,6 @@ func TestGroupingKeepsLanguagesAndPrintingsSeparate(t *testing.T) {
 	}
 }
 
-func TestSearchLanguageSelectionDoesNotDependOnDatabaseRowOrder(t *testing.T) {
-	rows := []searchEntryRow{
-		{PrintingUUID: "english", LanguageCode: "en", LanguageOrder: 1},
-		{PrintingUUID: "chinese", LanguageCode: "zhs", LanguageOrder: 10},
-		{PrintingUUID: "later-language", LanguageCode: "xx", LanguageOrder: 20},
-	}
-	for start := range rows {
-		selected := rows[start]
-		for offset := 1; offset < len(rows); offset++ {
-			candidate := rows[(start+offset)%len(rows)]
-			if preferredSearchEntry(candidate, selected) {
-				selected = candidate
-			}
-		}
-		if selected.PrintingUUID != "english" {
-			t.Fatalf("selected=%+v", selected)
-		}
-	}
-	for _, pair := range [][2]searchEntryRow{
-		{{PrintingUUID: "z", LanguageCode: "en", LanguageOrder: 1}, {PrintingUUID: "a", LanguageCode: "fr", LanguageOrder: 1}},
-		{{PrintingUUID: "a", LanguageCode: "en", LanguageOrder: 1}, {PrintingUUID: "z", LanguageCode: "en", LanguageOrder: 1}},
-	} {
-		if !preferredSearchEntry(pair[0], pair[1]) || preferredSearchEntry(pair[1], pair[0]) {
-			t.Fatalf("language or UUID tie ordering changed: %+v", pair)
-		}
-	}
-}
-
-func TestGlobalSearchCombinesIndependentOracleSetsBeforeRepresentativeSelection(t *testing.T) {
-	expression := &model.SearchExpression{Kind: "and", Left: &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "t", Operator: ":", Value: "sorcery"}}, Right: &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "t", Operator: ":", Value: "land"}}}
-	hits, err := searchOracleSet(expression)
-	if err != nil {
-		t.Fatal(err)
-	}
-	query, args, err := hits.ToSQL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(query, "SELECT DISTINCT `f`.`oracle_id`") != 1 || !strings.Contains(query, "SELECT 1 FROM `mtgnissa_card` AS `f`") || !strings.Contains(query, "`f`.`oracle_id` = `candidate`.`oracle_id`") || !strings.Contains(query, "LIMIT ?)) IS NOT NULL") {
-		t.Fatalf("different faces were forced into one scope: %s", query)
-	}
-	if strings.Contains(query, "scryfall_id") || strings.Contains(query, "GROUP BY") || strings.Contains(query, "mtgnissa_card_printing") {
-		t.Fatalf("hit evaluation unexpectedly used language printings: %s", query)
-	}
-	if len(args) == 0 || strings.Contains(query, "sorcery%") || strings.Contains(query, "land%") {
-		t.Fatalf("search values were not parameterized: query=%s args=%v", query, args)
-	}
-	expression.Kind = "or"
-	union, err := searchOracleSet(expression)
-	if err != nil {
-		t.Fatal(err)
-	}
-	unionSQL, _, err := union.ToSQL()
-	if err != nil || !strings.Contains(unionSQL, " UNION ") || strings.Contains(unionSQL, "UNION ALL") {
-		t.Fatalf("OR must deduplicate Oracle identities: %s error=%v", unionSQL, err)
-	}
-	position := &SearchPosition{Name: "alpha", OracleID: "oracle"}
-	dataset := searchRepresentativeSources([]string{"oracle-one", "oracle-two"})
-	sourcesSQL, sourceArgs, err := dataset.ToSQL()
-	if err != nil || !strings.Contains(sourcesSQL, "MIN(`c`.`scryfall_id`)") || !strings.Contains(sourcesSQL, "GROUP BY `c`.`oracle_id`") || !strings.Contains(sourcesSQL, "`c`.`oracle_id` IN (?, ?)") || strings.Contains(sourcesSQL, "LIKE") || !reflect.DeepEqual(sourceArgs, []any{"oracle-one", "oracle-two"}) {
-		t.Fatalf("representatives must reuse hit IDs across all printings: %s args=%v error=%v", sourcesSQL, sourceArgs, err)
-	}
-	query, _, err = searchRepresentatives(dataset, position).Limit(21).ToSQL()
-	if err != nil || !strings.Contains(query, "LEFT JOIN `mtgnissa_card` AS `main`") || !strings.Contains(query, "`main`.`face_index` IN") || !strings.Contains(query, "`matched`.`oracle_id` >") || strings.Contains(query, "released_at") {
-		t.Fatalf("representative/cursor selection=%s error=%v", query, err)
-	}
-}
-
-func TestGlobalSearchNamesMatchFlavorAndAllLanguagePrintings(t *testing.T) {
-	for _, value := range []string{"Miku, the Complete Performer", "饥饿之声弗霖凯", `100%_='\`} {
-		t.Run(value, func(t *testing.T) {
-			hits, err := searchNamedOracleSet(&model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "name", Operator: ":", Value: value}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			query, args, err := hits.ToSQL()
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, fragment := range []string{
-				"`f`.`flavor_name` IS NOT NULL",
-				"`f`.`flavor_name` LIKE ? ESCAPE '='",
-				"`p`.`printed_name` LIKE ? ESCAPE '='",
-				"`f`.`uuid` = `p`.`card_uuid`",
-				"MIN(`f`.`uuid`) AS `flavor_uuid`",
-				"MIN(`p`.`uuid`) AS `printing_uuid`",
-				"GROUP BY `name_matches`.`oracle_id`",
-			} {
-				if !strings.Contains(query, fragment) {
-					t.Fatalf("missing name matching rule %q in %s", fragment, query)
-				}
-			}
-			if strings.Count(query, "`f`.`oracle_id` IS NOT NULL") != 2 || strings.Count(query, " LIKE ") != 2 {
-				t.Fatalf("name sources must exclude missing Oracle identities and deduplicate: %s", query)
-			}
-			if strings.Contains(query, "`f`.`name`") || strings.Contains(query, "language_code") || strings.Contains(query, "card_translation") {
-				t.Fatalf("name matching exceeded flavor and all-language printed names: %s", query)
-			}
-			pattern := "%" + escapeLike(value) + "%"
-			if !reflect.DeepEqual(args, []any{"", pattern, "", pattern}) {
-				t.Fatalf("name values must remain escaped bound parameters: args=%v query=%s", args, query)
-			}
-		})
-	}
-}
-
-func TestGlobalSearchNameSourcesCombineWithOtherOracleConditions(t *testing.T) {
-	for _, kind := range []string{"and", "or"} {
-		expression := &model.SearchExpression{Kind: kind,
-			Left:  &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "name", Operator: ":", Value: "Miku"}},
-			Right: &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "mv", Operator: "<=", Value: "8"}}}
-		hits, err := searchNamedOracleSet(expression)
-		if err != nil {
-			t.Fatal(err)
-		}
-		query, _, err := hits.ToSQL()
-		oracleScopes := 3
-		if kind == "and" {
-			oracleScopes = 2
-		}
-		if err != nil || strings.Count(query, "`f`.`oracle_id` IS NOT NULL") != oracleScopes || strings.Count(query, " LIKE ") != 2 {
-			t.Fatalf("name/%s composition lost independent Oracle matching: %s error=%v", kind, query, err)
-		}
-		if kind == "and" && !strings.Contains(query, "`f`.`oracle_id` = `candidate`.`oracle_id`") {
-			t.Fatalf("name conjunction must intersect Oracle sets: %s", query)
-		}
-	}
-}
-
 func TestGlobalSearchNumericFieldsExcludeNonnumericValuesWithoutRuntimeCasts(t *testing.T) {
 	for _, field := range []string{"mv", "pow", "tou", "pt", "loy"} {
 		for _, op := range []string{"=", "!=", ">", ">=", "<", "<="} {
@@ -364,287 +235,6 @@ func TestGlobalSearchUsesExactKeywordsTagsSetNamesAndFixedIsTypes(t *testing.T) 
 		}
 		if test.Condition.Field == "otag" && (strings.Contains(query, "LIKE") || strings.Contains(query, "weight") || strings.Contains(query, "aliases") || strings.Contains(query, "oracle_tag_relation")) {
 			t.Fatalf("tag query exceeded exact label matching: %s", query)
-		}
-	}
-}
-
-func TestMatchedSearchKeepsVersionsOnlyFromSuccessfulBranches(t *testing.T) {
-	name := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "name", Value: "Miku"}}
-	set := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "set", Value: "SLD"}}
-	color := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "c", Operator: "=", ColorMask: 16}}
-	expression := &model.SearchExpression{Kind: "or", Left: &model.SearchExpression{Kind: "and", Left: name, Right: set}, Right: color}
-	if !containsSearchName(expression) || containsSearchName(color) || containsSearchName(nil) {
-		t.Fatal("name detection changed the non-name search path")
-	}
-	hits, err := searchNamedOracleSet(expression)
-	if err != nil {
-		t.Fatal(err)
-	}
-	query, args, err := searchMatchedRepresentatives(hits).ToSQL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, fragment := range []string{
-		"`f`.`oracle_id` = `candidate`.`oracle_id`",
-		"MIN(`name_matches`.`printing_uuid`)",
-		"NULL AS `printing_uuid`",
-		"`printing`.`uuid` = `matched`.`printing_uuid`",
-		"COALESCE(`printing`.`card_uuid`, `matched`.`flavor_uuid`)",
-		"`matched`.`flavor_uuid` IS NULL",
-		"`matched`.`printing_uuid` IS NULL",
-		"MIN(`fallback`.`scryfall_id`)",
-		"`main`.`face_index` IN",
-		"`main`.`oracle_id` = `matched`.`oracle_id`",
-		"`printing`.`language_code`",
-	} {
-		if !strings.Contains(query, fragment) {
-			t.Fatalf("missing matched-version rule %q: %s", fragment, query)
-		}
-	}
-	if strings.Count(query, " LIKE ") != 2 || strings.Contains(query, "Miku") || strings.Contains(query, "card_translation") {
-		t.Fatalf("name matching was repeated or page summaries were loaded early: %s args=%v", query, args)
-	}
-	for _, expression := range []*model.SearchExpression{nil, {Kind: "unknown"}} {
-		if _, err := searchNamedOracleSet(expression); err == nil {
-			t.Fatal("invalid expression was accepted")
-		}
-	}
-}
-
-func TestMatchedSearchPagesKeepNamesAndOracleTiesStable(t *testing.T) {
-	rows := []searchRepresentativeRow{
-		{Name: "Zulu", OracleID: "four"},
-		{Name: "alpha", OracleID: "two"},
-		{Name: "Beta", OracleID: "three"},
-		{Name: "ALPHA", OracleID: "one"},
-	}
-	var ids []string
-	var position *SearchPosition
-	for {
-		page, more := pageMatchedRepresentatives(append([]searchRepresentativeRow{}, rows...), position, 2)
-		for _, row := range page {
-			ids = append(ids, row.OracleID)
-		}
-		if !more {
-			break
-		}
-		last := page[len(page)-1]
-		position = &SearchPosition{Name: strings.ToLower(last.Name), OracleID: last.OracleID}
-	}
-	if !reflect.DeepEqual(ids, []string{"one", "two", "three", "four"}) {
-		t.Fatalf("cursor skipped or duplicated a logical card: %v", ids)
-	}
-	for _, rows := range [][]searchRepresentativeRow{nil, rows} {
-		page, more := pageMatchedRepresentatives(rows, &SearchPosition{Name: "zzzz", OracleID: "last"}, 2)
-		if len(page) != 0 || more {
-			t.Fatalf("past-end cursor or empty result: page=%v more=%v", page, more)
-		}
-	}
-}
-
-func TestMatchedSearchUsesTheMatchedLanguageAndCanonicalMainEntry(t *testing.T) {
-	main := "main-face"
-	rows := []searchEntryRow{
-		{MainUUID: main, PrintingUUID: "english-front", LanguageCode: "en", LanguageOrder: 1},
-		{MainUUID: main, PrintingUUID: "japanese-front", LanguageCode: "ja", LanguageOrder: 2},
-	}
-	for _, test := range []struct {
-		Language string
-		Expected string
-	}{
-		{"ja", "japanese-front"},
-		{"", "english-front"},
-	} {
-		representatives := []searchRepresentativeRow{{MainUUID: &main, OracleID: "oracle", MatchedLanguageCode: test.Language}}
-		entries, err := selectSearchEntries(representatives, rows)
-		if err != nil || entries[main].PrintingUUID != test.Expected {
-			t.Fatalf("language=%q entries=%v error=%v", test.Language, entries, err)
-		}
-	}
-	for _, representatives := range [][]searchRepresentativeRow{
-		{{MainUUID: &main, MatchedLanguageCode: "zhs"}},
-		{{MainUUID: &main}},
-		{{OracleID: "missing-main"}},
-	} {
-		candidates := rows
-		if representatives[0].MainUUID != nil && representatives[0].MatchedLanguageCode == "" {
-			candidates = nil
-		}
-		if _, err := selectSearchEntries(representatives, candidates); err == nil {
-			t.Fatalf("missing matched language or main entry must not silently change versions: %v", representatives)
-		}
-	}
-}
-
-func TestSearchCandidatesFollowInputOrder(t *testing.T) {
-	name := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "name", Value: `100%_='`}}
-	color := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "c", Operator: "=", ColorMask: 16}}
-	for _, test := range []struct {
-		Name       string
-		Left       *model.SearchExpression
-		Right      *model.SearchExpression
-		Correlated int
-	}{
-		{"name_first", name, color, 1},
-		{"color_first", color, name, 2},
-	} {
-		t.Run(test.Name, func(t *testing.T) {
-			hits, err := searchNamedOracleSet(&model.SearchExpression{Kind: "and", Left: test.Left, Right: test.Right})
-			if err != nil {
-				t.Fatal(err)
-			}
-			query, args, err := hits.ToSQL()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Count(query, "`f`.`oracle_id` = `candidate`.`oracle_id`") != test.Correlated || strings.Count(query, " LIKE ") != 2 {
-				t.Fatalf("condition order did not change candidate access: %s", query)
-			}
-			patterns := 0
-			for _, arg := range args {
-				if arg == "%"+escapeLike(name.Condition.Value)+"%" {
-					patterns++
-				}
-			}
-			if patterns != 2 || strings.Contains(query, name.Condition.Value) {
-				t.Fatalf("name parameters were lost or interpolated: %s args=%v", query, args)
-			}
-			if test.Left == name {
-				if !strings.Contains(query, "GROUP BY `name_matches`.`oracle_id`") || !strings.Contains(query, "SELECT 1 FROM `mtgnissa_card` AS `f`") {
-					t.Fatalf("name-first search did not reuse name candidates: %s", query)
-				}
-			} else {
-				for _, fragment := range []string{"SELECT DISTINCT `f`.`oracle_id`", "MIN(`f`.`uuid`)", "MIN(`p`.`uuid`)", "`candidate`.`condition_0_printing`", "`candidate`.`condition_0_flavor`", "`candidate`.`condition_0_match` IS TRUE"} {
-					if !strings.Contains(query, fragment) {
-						t.Fatalf("later name matching lost its version or candidate scope %q: %s", fragment, query)
-					}
-				}
-				if strings.Contains(query, "GROUP BY") {
-					t.Fatalf("later name condition rebuilt a global name set: %s", query)
-				}
-			}
-		})
-	}
-}
-
-func TestSearchCandidatesCorrelateEveryAdditionalCondition(t *testing.T) {
-	color := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "c", Operator: "=", ColorMask: 2}}
-	power := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "pow", Operator: ">=", Value: "4"}}
-	mana := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "mv", Operator: "<=", Value: "5"}}
-	for _, named := range []bool{false, true} {
-		first := color
-		if named {
-			first = &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "name", Value: "龙"}}
-		}
-		expression := &model.SearchExpression{Kind: "and", Left: first, Right: &model.SearchExpression{Kind: "and", Left: power, Right: mana}}
-		hits, err := searchCandidates(expression, named)
-		if err != nil {
-			t.Fatal(err)
-		}
-		query, _, err := hits.ToSQL()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Count(query, "SELECT 1 FROM `mtgnissa_card` AS `f`") != 2 || strings.Count(query, "LIMIT ?)) IS NOT NULL") != 2 || strings.Contains(query, "right_set") {
-			t.Fatalf("additional predicates rebuilt independent global sets: %s", query)
-		}
-		if !named && (strings.Contains(query, "printing_uuid") || strings.Contains(query, "scryfall_id")) {
-			t.Fatalf("unnamed filtering selected a representative too early: %s", query)
-		}
-	}
-}
-
-func TestSearchCandidatesMergeAllSuccessfulNameConditions(t *testing.T) {
-	first := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "name", Value: "Miku"}}
-	second := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "name", Value: "Performer"}}
-	color := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "c", Operator: "=", ColorMask: 2}}
-	for _, start := range []*model.SearchExpression{first, {Kind: "and", Left: color, Right: first}} {
-		hits, err := searchNamedOracleSet(&model.SearchExpression{Kind: "and", Left: start, Right: second})
-		if err != nil {
-			t.Fatal(err)
-		}
-		query, args, err := hits.ToSQL()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, fragment := range []string{
-			"COALESCE(LEAST(`candidate`.`flavor_uuid`, `candidate`.`condition_0_flavor`), `candidate`.`flavor_uuid`, `candidate`.`condition_0_flavor`)",
-			"COALESCE(LEAST(`candidate`.`printing_uuid`, `candidate`.`condition_0_printing`), `candidate`.`printing_uuid`, `candidate`.`condition_0_printing`)",
-		} {
-			if !strings.Contains(query, fragment) {
-				t.Fatalf("later name replaced rather than merged the previous version: %s", query)
-			}
-		}
-		for _, value := range []string{"%Miku%", "%Performer%"} {
-			count := 0
-			for _, arg := range args {
-				if arg == value {
-					count++
-				}
-			}
-			if count != 2 {
-				t.Fatalf("name condition was lost or evaluated more than once per source: %s args=%v", query, args)
-			}
-		}
-	}
-}
-
-func TestSearchCandidatesKeepNonNameOrPredicatesIndependent(t *testing.T) {
-	color := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "c", Operator: "=", ColorMask: 2}}
-	power := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "pow", Operator: ">=", Value: "4"}}
-	mana := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "mv", Operator: "<=", Value: "5"}}
-	hits, err := searchOracleSet(&model.SearchExpression{Kind: "and", Left: color, Right: &model.SearchExpression{Kind: "or", Left: power, Right: mana}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	query, _, err := hits.ToSQL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(query, "SELECT DISTINCT `f`.`oracle_id`") != 1 || strings.Count(query, "SELECT 1 FROM `mtgnissa_card` AS `f`") != 2 || !strings.Contains(query, " OR ") || strings.Contains(query, "UNION") {
-		t.Fatalf("parenthesized OR escaped its candidate range or shared a face scope: %s", query)
-	}
-}
-
-func TestSearchCandidatesKeepScopedOrBranchesAndNameVersions(t *testing.T) {
-	name := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "name", Value: "Miku"}}
-	set := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "set", Value: "SLD"}}
-	color := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "c", Operator: "=", ColorMask: 16}}
-	power := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "pow", Operator: ">=", Value: "4"}}
-	expression := &model.SearchExpression{Kind: "and", Left: color,
-		Right: &model.SearchExpression{Kind: "or", Left: &model.SearchExpression{Kind: "and", Left: name, Right: set}, Right: power}}
-	hits, err := searchNamedOracleSet(expression)
-	if err != nil {
-		t.Fatal(err)
-	}
-	query, _, err := hits.ToSQL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, fragment := range []string{"`candidate`.`condition_2_match`", "`candidate`.`condition_3_match`", "`candidate`.`condition_4_match`", "CASE  WHEN", " ELSE NULL END AS `condition_1_printing`", " ELSE NULL END AS `condition_0_printing`", " OR ", "COALESCE(LEAST(`candidate`.`printing_uuid`, `candidate`.`condition_0_printing`)"} {
-		if !strings.Contains(query, fragment) {
-			t.Fatalf("scoped OR lost a successful branch/version rule %q: %s", fragment, query)
-		}
-	}
-	if strings.Count(query, "SELECT DISTINCT `f`.`oracle_id`") != 1 || strings.Count(query, " LIKE ") != 2 || strings.Contains(query, "UNION") {
-		t.Fatalf("scoped OR repeated the initial candidate query: %s", query)
-	}
-}
-
-func TestSearchCandidatesRejectInvalidExpressions(t *testing.T) {
-	valid := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "c", Operator: "=", ColorMask: 2}}
-	for _, expression := range []*model.SearchExpression{
-		nil,
-		{Kind: "unknown"},
-		{Kind: "atom", Condition: model.SearchCondition{Field: "unsupported"}},
-		{Kind: "and", Left: valid},
-		{Kind: "or", Left: valid},
-		{Kind: "and", Left: valid, Right: &model.SearchExpression{Kind: "or", Left: valid}},
-	} {
-		for _, named := range []bool{false, true} {
-			if _, err := searchCandidates(expression, named); err == nil {
-				t.Fatalf("invalid expression accepted: %+v named=%v", expression, named)
-			}
 		}
 	}
 }
@@ -713,5 +303,146 @@ func TestSetSummariesRetainMainIdentityCompleteFacesAndImageFallback(t *testing.
 	}
 	if items := setSummaries(faces, nil, set, language); len(items) != 0 {
 		t.Fatalf("unexpected language entries: %+v", items)
+	}
+}
+
+func TestPrintingSearchCompilesNestedConditionsBeforePaging(t *testing.T) {
+	name := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "name", Value: "100%_=火"}}
+	set := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "set", Value: "PLST"}}
+	color := &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "c", Operator: "=", ColorMask: 16}}
+	tree := &model.SearchExpression{Kind: "and", Left: set, Right: &model.SearchExpression{Kind: "or", Left: name, Right: color}}
+	predicate, err := searchPredicate(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, args, err := searchPrintings(predicate, &SearchPosition{PrintingUUID: "last-match"}, 20).ToSQL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range []string{
+		"SELECT `p`.`uuid` FROM `mtgnissa_card_printing` AS `p`",
+		"`f`.`uuid` = `p`.`card_uuid`",
+		"`f`.`set_code` IN (SELECT",
+		"`p`.`printed_name` LIKE ? ESCAPE '='",
+		"`f`.`flavor_name` LIKE ? ESCAPE '='",
+		" OR `f`.`colors_mask` = ?",
+		"`p`.`uuid` > ?",
+		"ORDER BY `p`.`uuid` ASC LIMIT ?",
+	} {
+		if !strings.Contains(query, fragment) {
+			t.Fatalf("missing %q: %s", fragment, query)
+		}
+	}
+	for _, forbidden := range []string{"GROUP BY", "DISTINCT", "UNION", "MIN(", "COUNT(", "candidate", "oracle_text", "card_translation", "100%_=火", "PLST"} {
+		if strings.Contains(query, forbidden) {
+			t.Fatalf("unexpected %q in candidate query: %s", forbidden, query)
+		}
+	}
+	want := []any{"", "PLST", "PLST", "%100=%=_==火%", "%100=%=_==火%", int64(16), "last-match", int64(21)}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("bound predicate/cursor values=%#v want=%#v", args, want)
+	}
+}
+
+func TestPrintingSearchKeepsAllAtomsOnTheCurrentFace(t *testing.T) {
+	types := &model.SearchExpression{Kind: "and",
+		Left:  &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "t", Value: "sorcery"}},
+		Right: &model.SearchExpression{Kind: "atom", Condition: model.SearchCondition{Field: "t", Value: "land"}},
+	}
+	predicate, err := searchPredicate(types)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, _, err := searchPrintings(predicate, nil, 10).ToSQL()
+	if err != nil || strings.Count(query, "`f`.`uuid` IN") != 2 || strings.Count(query, "mtgnissa_card` AS") != 1 || strings.Contains(query, "candidate") || strings.Contains(query, "`p`.`uuid` >") {
+		t.Fatalf("face predicates crossed versions or first page has a cursor: %s error=%v", query, err)
+	}
+	for _, tree := range []*model.SearchExpression{nil, {Kind: "invalid"}, {Kind: "and", Left: types}, {Kind: "atom", Condition: model.SearchCondition{Field: "invalid"}}} {
+		if _, err := searchPredicate(tree); err == nil {
+			t.Fatalf("invalid expression accepted: %+v", tree)
+		}
+	}
+}
+
+func TestSearchHydrationPreservesMatchedOrderRepeatedEntriesAndFaceNames(t *testing.T) {
+	ids, next := trimSearchPage([]string{"back-match", "front-match", "lookahead"}, 2)
+	if next == nil || next.PrintingUUID != "front-match" || !reflect.DeepEqual(ids, []string{"back-match", "front-match"}) {
+		t.Fatalf("page=%v next=%+v", ids, next)
+	}
+	imageID := "01234567-1234-1234-1234-123456789abc"
+	oracle := "oracle"
+	rows := []searchFaceRow{
+		{MatchedUUID: "front-match", PrintingUUID: "main", Index: 1, DisplayName: "背", OracleID: &oracle, ImageID: imageID, Layout: "transform", FaceCategory: "double_sided"},
+		{MatchedUUID: "back-match", PrintingUUID: "main", Index: 1, DisplayName: "背", OracleID: &oracle, ImageID: imageID, Layout: "transform", FaceCategory: "double_sided"},
+		{MatchedUUID: "front-match", PrintingUUID: "main", Index: 0, DisplayName: "正", OracleID: &oracle, ImageID: imageID, Layout: "transform", FaceCategory: "double_sided"},
+		{MatchedUUID: "back-match", PrintingUUID: "main", Index: 0, DisplayName: "正", OracleID: &oracle, ImageID: imageID, Layout: "transform", FaceCategory: "double_sided"},
+	}
+	cards, err := assembleSearchCards(ids, rows)
+	if err != nil || len(cards) != 2 || cards[0].PrintingUUID != "main" || cards[0].DisplayName != "正 // 背" || !reflect.DeepEqual(cards[0], cards[1]) || !reflect.DeepEqual(cards[0].Images.BackURL, picture(imageID, "back")) || !reflect.DeepEqual(cards[0].Images.FrontURL, picture(imageID, "front")) || next.PrintingUUID == cards[1].PrintingUUID {
+		t.Fatalf("mapped items or cursor changed: cards=%+v next=%+v error=%v", cards, next, err)
+	}
+	candidates, err := assembleDeckSearchCandidates(ids, rows)
+	if err != nil || len(candidates) != 2 || candidates[0].DisplayName != "正 // 背" || candidates[0].OracleID != oracle || candidates[0] != candidates[1] {
+		t.Fatalf("candidate faces were merged across matches: %+v error=%v", candidates, err)
+	}
+	ordered, err := assembleSearchCards([]string{"front-match", "other"}, append(rows, searchFaceRow{MatchedUUID: "other", PrintingUUID: "other-main", Index: -1, DisplayName: "另一张"}))
+	if err != nil || len(ordered) != 2 || ordered[0].PrintingUUID != "main" || ordered[1].PrintingUUID != "other-main" {
+		t.Fatalf("database row order leaked into page order: %+v error=%v", ordered, err)
+	}
+}
+
+func TestSearchHydrationHandlesEmptyPagesMissingEntriesAndSharedImages(t *testing.T) {
+	for _, ids := range [][]string{nil, {}, {"last"}, {"one", "two"}} {
+		page, next := trimSearchPage(ids, 2)
+		if next != nil || !reflect.DeepEqual(page, ids) {
+			t.Fatalf("unexpected continuation: %v %+v", page, next)
+		}
+	}
+	cards, err := assembleSearchCards(nil, nil)
+	if err != nil || cards == nil || len(cards) != 0 {
+		t.Fatalf("empty card page=%v error=%v", cards, err)
+	}
+	candidates, err := assembleDeckSearchCandidates(nil, nil)
+	if err != nil || candidates == nil || len(candidates) != 0 {
+		t.Fatalf("empty candidate page=%v error=%v", candidates, err)
+	}
+	for _, rows := range [][]searchFaceRow{nil, {{MatchedUUID: "back"}}} {
+		if _, err := assembleSearchCards([]string{"back"}, rows); err == nil {
+			t.Fatal("missing main entry was accepted")
+		}
+		if _, err := assembleDeckSearchCandidates([]string{"back"}, rows); err == nil {
+			t.Fatal("missing candidate entry was accepted")
+		}
+	}
+	imageID := "01234567-1234-1234-1234-123456789abc"
+	rows := []searchFaceRow{{MatchedUUID: "one", PrintingUUID: "main", Index: 0, DisplayName: "Name", ImageID: imageID, Layout: "split", FaceCategory: "single_sided_multi_face"}}
+	cards, err = assembleSearchCards([]string{"one"}, rows)
+	if err != nil || cards[0].Images.FrontURL == nil || cards[0].Images.BackURL != nil {
+		t.Fatalf("shared-image printing invented a back: %+v error=%v", cards, err)
+	}
+	rows[0].ImageID = ""
+	cards, err = assembleSearchCards([]string{"one"}, rows)
+	if err != nil || cards[0].Images.FrontURL != nil || cards[0].Images.BackURL != nil {
+		t.Fatalf("missing image should use the common placeholder: %+v error=%v", cards, err)
+	}
+	if _, err := assembleDeckSearchCandidates([]string{"one"}, rows); err == nil {
+		t.Fatal("candidate without Oracle identity accepted")
+	}
+}
+
+func TestSearchHydrationSQLIsPageBoundedAndReadsOnlyDisplayData(t *testing.T) {
+	for _, query := range []string{searchCardsQuery, deckSearchCandidatesQuery} {
+		statement, args, err := sqlx.In(query, []string{"back-match", "front-match"})
+		if err != nil || !strings.Contains(statement, "WHERE hit.uuid IN (?, ?)") || !reflect.DeepEqual(args, []any{"back-match", "front-match"}) || !strings.Contains(statement, "p.language_code=hit.language_code") || !strings.Contains(statement, "main.face_index IN (-1,0)") || !strings.Contains(statement, "ct.card_id=c.uuid") {
+			t.Fatalf("hydration lost its page/language/face scope: %s args=%v error=%v", statement, args, err)
+		}
+		for _, forbidden := range []string{"mtgnissa_set", "set_translation", "scryfall_language", "oracle_text", "printed_text", "flavor_text", "translated_text", "mana_cost", "colors_mask", "cmc", "rarity", "released_at", "collector_number"} {
+			if strings.Contains(statement, forbidden) {
+				t.Fatalf("display query reads unused %s: %s", forbidden, statement)
+			}
+		}
+	}
+	if !strings.Contains(searchCardsQuery, "COALESCE(NULLIF(p.scryfall_id,''),main.scryfall_id)") || !strings.Contains(searchCardsQuery, "ly.face_category") || strings.Contains(deckSearchCandidatesQuery, "image_id") || strings.Contains(deckSearchCandidatesQuery, "scryfall_layout") {
+		t.Fatal("image requirements leaked across the two search displays")
 	}
 }

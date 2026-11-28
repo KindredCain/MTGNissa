@@ -12,13 +12,13 @@ import (
 type storeStub struct {
 	query    model.SearchQuery
 	position *store.SearchPosition
-	items    []model.CardSummary
-	more     bool
+	items    []model.SearchCard
+	next     *store.SearchPosition
 }
 
-func (s *storeStub) Search(_ context.Context, query model.SearchQuery, position *store.SearchPosition, _ int) ([]model.CardSummary, int64, bool, error) {
+func (s *storeStub) Search(_ context.Context, query model.SearchQuery, position *store.SearchPosition, _ int) ([]model.SearchCard, *store.SearchPosition, error) {
 	s.query, s.position = query, position
-	return s.items, int64(len(s.items)), s.more, nil
+	return s.items, s.next, nil
 }
 
 func TestAllSearchFieldAliasesAndComparisons(t *testing.T) {
@@ -132,23 +132,26 @@ func TestSearchServiceKeepsZeroResultsInSyntaxModeAndBindsCursor(t *testing.T) {
 	stub := &storeStub{}
 	service := &Service{store: stub, pageSize: 2}
 	page, err := service.List(context.Background(), model.SearchParams{Query: "c:r"})
-	if err != nil || page.Mode != "syntax" || page.Items == nil || page.Total != 0 || page.NextCursor != nil {
+	if err != nil || page.Mode != "syntax" || page.Items == nil || page.NextCursor != nil {
 		t.Fatalf("zero result=%#v error=%v", page, err)
 	}
 	_, err = service.List(context.Background(), model.SearchParams{Query: "c:r lang:ja"})
 	if err != nil || stub.query.Mode != "name" || stub.query.Expression.Condition.Value != "c:r lang:ja" {
 		t.Fatalf("fallback=%#v error=%v", stub.query, err)
 	}
-	oracle := "00000000-0000-4000-8000-000000000001"
-	stub.items = []model.CardSummary{{Name: "Alpha", OracleID: &oracle}}
-	stub.more = true
+	stub.items = []model.SearchCard{{PrintingUUID: "display-main", DisplayName: "Alpha"}, {PrintingUUID: "display-main", DisplayName: "Alpha"}}
+	matched := "00000000-0000-4000-8000-000000000002"
+	stub.next = &store.SearchPosition{PrintingUUID: matched}
 	page, err = service.List(context.Background(), model.SearchParams{Query: "c:r"})
 	if err != nil || page.NextCursor == nil {
 		t.Fatalf("first page=%#v error=%v", page, err)
 	}
-	stub.more = false
+	if len(page.Items) != 2 {
+		t.Fatal("repeated display entries were removed")
+	}
+	stub.next = nil
 	_, err = service.List(context.Background(), model.SearchParams{Query: "c:r", Cursor: *page.NextCursor})
-	if err != nil || stub.position == nil || stub.position.Name != "alpha" || stub.position.OracleID != oracle {
+	if err != nil || stub.position == nil || stub.position.PrintingUUID != matched {
 		t.Fatalf("cursor boundary=%#v error=%v", stub.position, err)
 	}
 	if _, err := service.List(context.Background(), model.SearchParams{Query: "c:g", Cursor: *page.NextCursor}); err == nil {

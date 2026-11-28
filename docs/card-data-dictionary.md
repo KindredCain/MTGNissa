@@ -637,13 +637,13 @@
 普通语言印刷查询统一先用主卡面的 `mtgnissa_card_printing` 行确定版本 UUID 和语言，再按该主卡面关联的基础 `scryfall_id` 展开全部 `mtgnissa_card` 卡面。每个卡面的目标语言行使用可选关联；副卡面缺少该语言行时仍返回基础卡面及其翻译回退内容，图片可回退对应基础卡图。仅有副卡面语言行而没有主卡面入口的版本不进入普通列表，不以副卡面 UUID 或基础卡面 UUID 冒充入口。普通列表、详情、收藏和愿望单摘要、卡组展示和编辑上下文均遵循此规则；按印刷名搜索时仍允许任一实际语言卡面的名称命中整张牌。
 
 - 普通卡牌具体语言印刷版本统一使用 `mtgnissa_card_printing.uuid` 作业务标识，页面说明中记为 `printing_uuid`。单面牌使用自身语言印刷行的 UUID；多牌面牌统一使用同一印刷、同一语言主牌面（`face_index = 0`）的语言印刷 UUID 作为版本入口，后端随同返回其余牌面，收藏及愿望单不按牌面拆分。详情、语言及版本跳转、收藏、愿望单、卡组候选上下文、封面版本引用和操作日志均使用该业务标识，通过 `card_uuid` 关联基础卡面；`scryfall_id` 可为空，不再承担这些场景的业务键、独立分组键或稳定排序兜底。卡组持久化身份仍为 `oracle_id`，Token 仍使用自身表标识。
-- 总体原则：普通卡牌除全局搜索、卡组代码解析、逻辑卡聚合与统计以及 Oracle 级查询等不需要区分具体印刷语言的场景外，所有涉及具体卡牌展示、详情、收藏、愿望单、卡组展示与编辑以及操作日志快照生成的业务查询，均以 `mtgnissa_card_printing` 为入口，通过 `card_uuid` 关联 `mtgnissa_card`，再通过 `mtgnissa_card.uuid` 或 `oracle_id` 关联翻译及 Oracle 数据；不需要具体印刷语言的场景可以直接以 `mtgnissa_card` 为入口。Token 使用下述独立读取链路。
+- 总体原则：普通卡牌除卡组代码解析、逻辑卡聚合与统计以及 Oracle 级查询等不需要区分具体印刷语言的场景外，所有涉及具体卡牌展示、详情、收藏、愿望单、卡组展示与编辑以及操作日志快照生成的业务查询，均以 `mtgnissa_card_printing` 为入口，通过 `card_uuid` 关联 `mtgnissa_card`，再通过 `mtgnissa_card.uuid` 或 `oracle_id` 关联翻译及 Oracle 数据；不需要具体印刷语言的场景可以直接以 `mtgnissa_card` 为入口。Token 使用下述独立读取链路。
 - 具体印刷语言业务：使用 `mtgnissa_card_printing -> mtgnissa_card -> 翻译或 Oracle 数据`；当前语言、印刷文字和该版本的公开 ID 取自语言印刷行，其余卡面属性取自基础卡面。只有卡图解析可以使用 `COALESCE(NULLIF(mtgnissa_card_printing.scryfall_id, ''), mtgnissa_card.scryfall_id)` 选择图片来源；语言印刷行缺少图片 ID 时回退基础卡图。此回退不改变原始公开 ID、印刷版本身份、语言、详情目标、收藏、愿望单、卡组或操作日志快照；不能将用于图片的回退 ID 当作原语言版本的业务 ID，也不能因图片来源相同而合并不同版本。
 - 收藏以具体印刷版本为业务粒度；系列、收藏编号和语言是版本属性，普通与闪卡数量保存在同一条收藏记录中，多牌面共用该印刷版本的收藏。图片回退不改变收藏所属版本及其语言，也不使不同语言版本共用收藏或愿望单状态。
 - 卡组只接受 `oracle_id` 非空的普通卡牌；增加卡牌、代码导入及保存均校验该条件。缺少 Oracle 身份时不使用印刷 ID 替代写入卡组；全局搜索维持现有查询规则，不增加无 Oracle 卡牌的可检索性要求。
-- 全局搜索按所选印刷的主牌面组织摘要及全部牌面，版本选择规则见 API 契约。
+- 全局搜索从语言印刷关联当前牌面判断条件，按命中印刷 UUID 分页；仅补当前页同语言主牌面入口、译名及卡图，保留重复项，具体规则见 API 契约。
 - 卡面中文基础翻译使用 `mtgnissa_card.uuid -> card_translation.card_id`；Oracle 卡面翻译使用 `mtgnissa_card.uuid -> card_oracle_translation_mapping.card_uuid -> oracle_translation.face_oracle_id`；风味翻译经 `card_flavor_translation_mapping` 取得。`mtgnissa_card` 没有 `face_oracle_id` 字段，不得直接按 `oracle_id` 将多个卡面的翻译混合关联；逐字段沿用已有翻译优先级，中文为空时回退当前基础卡面的英文内容。
-- 非语言卡面业务：全局搜索的 Oracle 条件计算、卡组代码解析、逻辑卡聚合与统计、卡面展开字段查询以及 Oracle 级查询可以直接使用 `mtgnissa_card -> 翻译、卡面展开表或 Oracle 数据`，不为这些计算建立具体印刷语言上下文。
+- 非语言卡面业务：卡组代码解析、逻辑卡聚合与统计、卡面展开字段查询以及 Oracle 级查询可以直接使用 `mtgnissa_card -> 翻译、卡面展开表或 Oracle 数据`，不为这些计算建立具体印刷语言上下文。
 - 系列语言列表只描述普通系列可用语言；Token 不以系列语言维度区分，直接从 `mtgnissa_token` 读取完整 Token Set，不进入普通卡牌语言印刷链路。
 - Token 列表按具体印刷展示；同一非空 `scryfall_id` 的双面或多牌面记录按 `face_index` 组织为单个可翻面卡位，不按 `oracle_id` 合并不同印刷。缺少公开 ID 且无法可靠配对的记录按 `uuid` 独立保留并展示缺图占位。Token 列表总数按组织后的印刷项计数；`mtgnissa_set.card_count` 继续表示导入卡面数。
 - 赛制查询以 `oracle_legality` 为准，裁定查询以 `oracle_ruling` 为准；显示正文时可选关联 `ruling_translation`，优先使用非空 `translation`，否则回退到 `oracle_ruling.text`。裁定只展示发布日期和正文，不展示来源，不构造或补充 `source` 字段。

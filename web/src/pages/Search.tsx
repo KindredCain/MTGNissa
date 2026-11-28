@@ -48,12 +48,19 @@ export function Component() {
           </span>
         </div>
         <div className={styles.resultCount} data-preview-header>
-          {list.data?.pages[0].total ?? 0} 张卡牌
+          已加载{" "}
+          {list.data?.pages.reduce(
+            (count, page) => count + page.items.length,
+            0,
+          ) ?? 0}{" "}
+          张卡牌
         </div>
         {list.isPending && !!q ? (
           <Skeleton cards />
         ) : (
           <CardGrid
+            key={q}
+            allow_duplicates
             cards={list.data?.pages.flatMap((page) => page.items) ?? []}
           />
         )}
