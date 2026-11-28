@@ -56,18 +56,19 @@ type DeckSaveCard struct {
 	Quantity uint64
 }
 
-// DeckPrintingState records ownership and wishlist membership for one printing.
-type DeckPrintingState struct {
+// DeckPersonalPrinting identifies a personal candidate; Owned is false for wishlist entries.
+type DeckPersonalPrinting struct {
+	UUID     string
+	OracleID string
 	Owned    bool
-	Included bool
 }
 
-// DeckPersonal contains snapshot ownership, saved usage, and printing states.
+// DeckPersonal contains snapshot ownership, saved usage, and creation-ordered printing candidates.
 type DeckPersonal struct {
-	Owned          map[string]uint64
-	AllQuantity    map[string]uint64
-	UsingDecks     map[string]uint64
-	PrintingStates map[string]DeckPrintingState
+	Owned              map[string]uint64
+	AllQuantity        map[string]uint64
+	UsingDecks         map[string]uint64
+	PrintingCandidates []DeckPersonalPrinting
 }
 
 // DeckCardData combines a selected printing with the raw attributes used by decks.
@@ -236,9 +237,8 @@ type ParsedDeck struct {
 	Sections []ParsedDeckSection
 }
 
-// DeckPrinting identifies a candidate printing and its release date.
+// DeckPrinting identifies an available main-face language printing for an Oracle.
 type DeckPrinting struct {
-	UUID       string     `db:"printing_uuid"`
-	OracleID   string     `db:"oracle_id"`
-	ReleasedAt *time.Time `db:"released_at"`
+	UUID     string `db:"printing_uuid"`
+	OracleID string `db:"oracle_id"`
 }

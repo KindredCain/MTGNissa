@@ -25,6 +25,10 @@ type Service struct {
 	pageSize int
 }
 
+type deckPrintingReader interface {
+	DeckFallbackPrintings(context.Context, []string) ([]model.DeckPrinting, error)
+}
+
 type missingDeckOracleError struct {
 	OracleID string
 }
@@ -56,7 +60,7 @@ func (s *Service) Detail(ctx context.Context, id uint64) (model.DeckDetail, erro
 	if err != nil {
 		return model.DeckDetail{}, safeError(err)
 	}
-	data, err := s.display(ctx, deckOracles([]model.SavedDeck{deck}), personal.PrintingStates, true)
+	data, err := s.display(ctx, deckOracles([]model.SavedDeck{deck}), personal.PrintingCandidates, true)
 	if err != nil {
 		return model.DeckDetail{}, safeError(err)
 	}
@@ -101,7 +105,7 @@ func (s *Service) List(ctx context.Context, params model.DeckListParams) (model.
 	if err != nil {
 		return model.DeckPage{}, safeError(err)
 	}
-	covers, err := s.listCovers(ctx, deckCoverOracles(selected), personal.PrintingStates)
+	covers, err := s.listCovers(ctx, deckCoverOracles(selected), personal.PrintingCandidates)
 	if err != nil {
 		return model.DeckPage{}, safeError(err)
 	}
@@ -214,7 +218,7 @@ func (s *Service) Save(ctx context.Context, id uint64, input model.DeckSave) (mo
 	if err != nil {
 		return model.DeckDetail{}, safeError(err)
 	}
-	data, err := s.display(ctx, ids, personal.PrintingStates, false)
+	data, err := s.display(ctx, ids, personal.PrintingCandidates, false)
 	if err != nil {
 		return model.DeckDetail{}, saveReferenceError(err, input)
 	}
@@ -259,7 +263,7 @@ func (s *Service) CardContexts(ctx context.Context, id uint64, ids []string) ([]
 	if err != nil {
 		return nil, safeError(err)
 	}
-	data, err := s.display(ctx, oracles, personal.PrintingStates, true)
+	data, err := s.display(ctx, oracles, personal.PrintingCandidates, true)
 	if err != nil {
 		return nil, contextReferenceError(err, oracles)
 	}
@@ -381,20 +385,27 @@ func readPersonal(ctx context.Context, tx *store.AppTx, id uint64, oracles []str
 	return tx.Decks.Personal(ctx, oracles)
 }
 
-func (s *Service) display(ctx context.Context, oracles []string, states map[string]model.DeckPrintingState, tags bool) (map[string]model.DeckCardData, error) {
+func (s *Service) display(ctx context.Context, oracles []string, candidates []model.DeckPersonalPrinting, tags bool) (map[string]model.DeckCardData, error) {
 	data := make(map[string]model.DeckCardData)
 	var labels map[string][]string
 	if len(oracles) == 0 {
 		return data, nil
 	}
 	err := s.cards.WithCardRead(ctx, func(tx *store.CardTx) error {
-		ids, err := selectDisplayPrintings(ctx, tx, oracles, states)
+		ids, err := selectDisplayPrintings(ctx, tx, oracles, candidates)
 		if err != nil {
 			return err
 		}
-		data, err = tx.DeckCards(ctx, ids)
+		printings, err := tx.DeckCards(ctx, ids)
 		if err != nil {
 			return err
+		}
+		for i, oracle := range oracles {
+			card := printings[ids[i]]
+			if err := validateDeckPrinting(card.Card, ids[i], oracle); err != nil {
+				return err
+			}
+			data[oracle] = card
 		}
 		if tags {
 			labels, err = tx.DeckTags(ctx, oracles)
@@ -404,19 +415,6 @@ func (s *Service) display(ctx context.Context, oracles []string, states map[stri
 	if err != nil {
 		return nil, err
 	}
-	selected := make(map[string]model.DeckCardData, len(oracles))
-	for _, card := range data {
-		if card.Card.OracleID == nil {
-			return nil, fmt.Errorf("selected deck printing has no Oracle identity")
-		}
-		selected[*card.Card.OracleID] = card
-	}
-	for _, oracle := range oracles {
-		if _, ok := selected[oracle]; !ok {
-			return nil, fmt.Errorf("deck Oracle %s identity is unavailable", oracle)
-		}
-	}
-	data = selected
 	if !tags {
 		return data, nil
 	}
@@ -427,19 +425,41 @@ func (s *Service) display(ctx context.Context, oracles []string, states map[stri
 	return data, nil
 }
 
-func selectDisplayPrintings(ctx context.Context, tx *store.CardTx, oracles []string, states map[string]model.DeckPrintingState) ([]string, error) {
+func selectDisplayPrintings(ctx context.Context, reader deckPrintingReader, oracles []string, candidates []model.DeckPersonalPrinting) ([]string, error) {
+	if len(oracles) == 0 {
+		return []string{}, nil
+	}
+	selected := make(map[string]model.DeckPersonalPrinting, len(oracles))
+	// App DB supplies newest-first candidates; keep the first within each tier.
+	for _, row := range candidates {
+		old, exists := selected[row.OracleID]
+		if !exists || row.Owned && !old.Owned {
+			selected[row.OracleID] = row
+		}
+	}
+	missing := make([]string, 0, len(oracles))
+	for _, oracle := range oracles {
+		if _, ok := selected[oracle]; !ok {
+			missing = append(missing, oracle)
+		}
+	}
+	for start := 0; start < len(missing); start += 500 {
+		batch := missing[start:min(start+500, len(missing))]
+		rows, err := reader.DeckFallbackPrintings(ctx, batch)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			selected[row.OracleID] = model.DeckPersonalPrinting{UUID: row.UUID, OracleID: row.OracleID}
+		}
+	}
 	ids := make([]string, 0, len(oracles))
-	for start := 0; start < len(oracles); start += 500 {
-		batch := oracles[start:min(start+500, len(oracles))]
-		candidates, err := tx.DeckPrintings(ctx, batch)
-		if err != nil {
-			return nil, err
+	for _, oracle := range oracles {
+		row, ok := selected[oracle]
+		if !ok {
+			return nil, &missingDeckOracleError{OracleID: oracle}
 		}
-		selected, err := selectDeckPrintings(batch, candidates, states)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, selected...)
+		ids = append(ids, row.UUID)
 	}
 	return ids, nil
 }
@@ -454,13 +474,13 @@ func deckCoverOracles(decks []model.SavedDeck) []string {
 	return uniqueStrings(oracles)
 }
 
-func (s *Service) listCovers(ctx context.Context, oracles []string, states map[string]model.DeckPrintingState) (map[string]model.CardSummary, error) {
+func (s *Service) listCovers(ctx context.Context, oracles []string, candidates []model.DeckPersonalPrinting) (map[string]model.CardSummary, error) {
 	result := make(map[string]model.CardSummary, len(oracles))
 	if len(oracles) == 0 {
 		return result, nil
 	}
 	err := s.cards.WithCardRead(ctx, func(tx *store.CardTx) error {
-		ids, err := selectDisplayPrintings(ctx, tx, oracles, states)
+		ids, err := selectDisplayPrintings(ctx, tx, oracles, candidates)
 		if err != nil {
 			return err
 		}
@@ -469,7 +489,11 @@ func (s *Service) listCovers(ctx context.Context, oracles []string, states map[s
 			return err
 		}
 		for i, oracle := range oracles {
-			result[oracle] = data[ids[i]]
+			card := data[ids[i]]
+			if err := validateDeckPrinting(card, ids[i], oracle); err != nil {
+				return err
+			}
+			result[oracle] = card
 		}
 		return nil
 	})
@@ -642,46 +666,9 @@ func safeError(err error) error {
 	return apperror.Wrap(apperror.CodeDependencyUnavailable, "deck or card data is temporarily unavailable", err)
 }
 
-func selectDeckPrintings(oracles []string, candidates []model.DeckPrinting, states map[string]model.DeckPrintingState) ([]string, error) {
-	selected := make(map[string]model.DeckPrinting)
-	for _, row := range candidates {
-		old, exists := selected[row.OracleID]
-		if !exists || preferredDeckPrinting(row, old, states) {
-			selected[row.OracleID] = row
-		}
+func validateDeckPrinting(card model.CardSummary, id, oracle string) error {
+	if card.PrintingUUID != id || card.OracleID == nil || *card.OracleID != oracle {
+		return fmt.Errorf("deck printing %s is unavailable or does not match Oracle %s", id, oracle)
 	}
-	ids := make([]string, 0, len(oracles))
-	for _, oracle := range oracles {
-		row, ok := selected[oracle]
-		if !ok {
-			return nil, &missingDeckOracleError{OracleID: oracle}
-		}
-		ids = append(ids, row.UUID)
-	}
-	return ids, nil
-}
-
-func preferredDeckPrinting(a, b model.DeckPrinting, states map[string]model.DeckPrintingState) bool {
-	pa, pb := printingPriority(states[a.UUID]), printingPriority(states[b.UUID])
-	if pa != pb {
-		return pa < pb
-	}
-	if a.ReleasedAt == nil || b.ReleasedAt == nil {
-		if (a.ReleasedAt == nil) != (b.ReleasedAt == nil) {
-			return a.ReleasedAt != nil
-		}
-	} else if !a.ReleasedAt.Equal(*b.ReleasedAt) {
-		return a.ReleasedAt.After(*b.ReleasedAt)
-	}
-	return a.UUID < b.UUID
-}
-
-func printingPriority(state model.DeckPrintingState) int {
-	if state.Owned {
-		return 1
-	}
-	if state.Included {
-		return 2
-	}
-	return 3
+	return nil
 }

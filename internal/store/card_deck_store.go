@@ -28,26 +28,43 @@ type deckNameRow struct {
 	CommanderLeader bool    `db:"commander_leader"`
 }
 
+type deckFallbackPrintingRow struct {
+	OracleID string  `db:"oracle_id"`
+	UUID     *string `db:"printing_uuid"`
+}
+
+// The outer query reads only distinct Oracle keys; each lookup stops at one valid entry.
+const deckFallbackPrintingsQuery = `SELECT wanted.oracle_id,
+ (SELECT p.uuid FROM mtgnissa_card c
+  JOIN mtgnissa_card_printing p ON p.card_uuid=c.uuid
+  WHERE c.oracle_id=wanted.oracle_id AND c.face_index IN (-1,0)
+  LIMIT 1) AS printing_uuid
+ FROM (SELECT DISTINCT oracle_id FROM mtgnissa_card WHERE oracle_id IN (?)) wanted`
+
 const deckNamesQuery = `SELECT name AS matched_name,name AS canonical_name,NULLIF(oracle_id,'') AS oracle_id,commander_leader
  FROM mtgnissa_card WHERE face_index IN (-1,0) AND name IN (?)
  UNION
  SELECT face_name AS matched_name,name AS canonical_name,NULLIF(oracle_id,'') AS oracle_id,commander_leader
  FROM mtgnissa_card WHERE face_index IN (-1,0) AND face_name IN (?)`
 
-// DeckPrintings reads candidate identities and dates in the active Card DB snapshot.
-func (s *CardTx) DeckPrintings(ctx context.Context, oracles []string) ([]model.DeckPrinting, error) {
-	result := make([]model.DeckPrinting, 0)
+// DeckFallbackPrintings returns at most one arbitrary main-face language entry per Oracle.
+func (s *CardTx) DeckFallbackPrintings(ctx context.Context, oracles []string) ([]model.DeckPrinting, error) {
+	result := make([]model.DeckPrinting, 0, len(oracles))
 	if len(oracles) == 0 {
 		return result, nil
 	}
-	query, args, err := sqlx.In(`SELECT p.uuid AS printing_uuid,c.oracle_id,c.released_at
- FROM mtgnissa_card_printing p JOIN mtgnissa_card c ON c.uuid=p.card_uuid
- WHERE c.oracle_id IN (?) AND c.face_index IN (-1,0)`, oracles)
+	query, args, err := sqlx.In(deckFallbackPrintingsQuery, oracles)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.tx.SelectContext(ctx, &result, query, args...); err != nil {
+	var rows []deckFallbackPrintingRow
+	if err := s.tx.SelectContext(ctx, &rows, query, args...); err != nil {
 		return nil, err
+	}
+	for _, row := range rows {
+		if row.UUID != nil && *row.UUID != "" {
+			result = append(result, model.DeckPrinting{UUID: *row.UUID, OracleID: row.OracleID})
+		}
 	}
 	return result, nil
 }

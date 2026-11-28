@@ -41,13 +41,23 @@ type deckPersonalRow struct {
 	DeckID   uint64 `db:"deck_id"`
 }
 
-type deckPrintingStateRow struct {
-	UUID     string `db:"printing_uuid"`
-	Owned    bool   `db:"owned"`
-	Included bool   `db:"included"`
+type deckPrintingCandidateRow struct {
+	UUID      string    `db:"printing_uuid"`
+	OracleID  string    `db:"oracle_id"`
+	Owned     bool      `db:"owned"`
+	CreatedAt time.Time `db:"created_at"`
 }
 
 const deckStatisticsColumns = "commander_count,mainboard_count,sideboard_count,maybeboard_count,counted_total,color_w_count,color_u_count,color_b_count,color_r_count,color_g_count,color_c_count"
+
+const deckPersonalPrintingsQuery = `SELECT r.oracle_id,r.printing_uuid,TRUE AS owned,c.created_at
+ FROM card_print_ref r JOIN collection_item c ON c.printing_uuid=r.printing_uuid
+ WHERE r.oracle_id IN (?) AND (c.normal_quantity>0 OR c.foil_quantity>0)
+ UNION ALL
+ SELECT r.oracle_id,r.printing_uuid,FALSE AS owned,w.created_at
+ FROM card_print_ref r JOIN wishlist_item w ON w.printing_uuid=r.printing_uuid
+ WHERE r.oracle_id IN (?)
+ ORDER BY created_at DESC,printing_uuid ASC`
 
 // Identity reads only the saved deck ID and name without loading its definition.
 func (s *DeckTx) Identity(ctx context.Context, id uint64) (model.DeckIdentity, error) {
@@ -272,18 +282,18 @@ func (s *DeckTx) Delete(ctx context.Context, id uint64) error {
 	return err
 }
 
-// Personal reads logical ownership, counted usage, and printing ownership and wishlist states.
+// Personal reads logical ownership, counted usage, and newest-first personal printing candidates.
 func (s *DeckTx) Personal(ctx context.Context, oracles []string) (model.DeckPersonal, error) {
 	return s.personal(ctx, oracles, oracles)
 }
 
-// ListPersonal reads logical ownership and usage, with printing states limited to cover cards.
+// ListPersonal reads logical ownership and usage, with printing candidates limited to cover cards.
 func (s *DeckTx) ListPersonal(ctx context.Context, oracles, covers []string) (model.DeckPersonal, error) {
 	return s.personal(ctx, oracles, covers)
 }
 
 func (s *DeckTx) personal(ctx context.Context, oracles, printingOracles []string) (model.DeckPersonal, error) {
-	result := model.DeckPersonal{Owned: map[string]uint64{}, AllQuantity: map[string]uint64{}, UsingDecks: map[string]uint64{}, PrintingStates: map[string]model.DeckPrintingState{}}
+	result := model.DeckPersonal{Owned: map[string]uint64{}, AllQuantity: map[string]uint64{}, UsingDecks: map[string]uint64{}, PrintingCandidates: []model.DeckPersonalPrinting{}}
 	for start := 0; start < len(oracles); start += 500 {
 		ids := oracles[start:min(start+500, len(oracles))]
 		query, args, err := sqlx.In(`SELECT r.oracle_id,SUM(c.normal_quantity+c.foil_quantity) AS quantity
@@ -314,21 +324,16 @@ func (s *DeckTx) personal(ctx context.Context, oracles, printingOracles []string
 	}
 	for start := 0; start < len(printingOracles); start += 500 {
 		ids := printingOracles[start:min(start+500, len(printingOracles))]
-		query, args, err := sqlx.In(`SELECT r.printing_uuid,TRUE AS owned,FALSE AS included FROM card_print_ref r
- JOIN collection_item c ON c.printing_uuid=r.printing_uuid WHERE r.oracle_id IN (?) AND (c.normal_quantity>0 OR c.foil_quantity>0)
- UNION ALL SELECT r.printing_uuid,FALSE AS owned,TRUE AS included FROM card_print_ref r JOIN wishlist_item w ON w.printing_uuid=r.printing_uuid WHERE r.oracle_id IN (?)`, ids, ids)
+		query, args, err := sqlx.In(deckPersonalPrintingsQuery, ids, ids)
 		if err != nil {
 			return result, err
 		}
-		var states []deckPrintingStateRow
-		if err := s.tx.SelectContext(ctx, &states, query, args...); err != nil {
+		var candidates []deckPrintingCandidateRow
+		if err := s.tx.SelectContext(ctx, &candidates, query, args...); err != nil {
 			return result, err
 		}
-		for _, row := range states {
-			state := result.PrintingStates[row.UUID]
-			state.Owned = state.Owned || row.Owned
-			state.Included = state.Included || row.Included
-			result.PrintingStates[row.UUID] = state
+		for _, row := range candidates {
+			result.PrintingCandidates = append(result.PrintingCandidates, model.DeckPersonalPrinting{UUID: row.UUID, OracleID: row.OracleID, Owned: row.Owned})
 		}
 	}
 	return result, nil

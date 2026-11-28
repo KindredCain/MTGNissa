@@ -3,6 +3,7 @@ package decks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"sort"
@@ -14,6 +15,135 @@ import (
 	"mtgnissa/internal/apperror"
 	"mtgnissa/internal/model"
 )
+
+type printingReaderStub struct {
+	fallback      map[string]model.DeckPrinting
+	fallbackCalls [][]string
+	fallbackErr   error
+}
+
+func (s *printingReaderStub) DeckFallbackPrintings(ctx context.Context, oracles []string) ([]model.DeckPrinting, error) {
+	s.fallbackCalls = append(s.fallbackCalls, append([]string{}, oracles...))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.fallbackErr != nil {
+		return nil, s.fallbackErr
+	}
+	var result []model.DeckPrinting
+	for _, oracle := range oracles {
+		if row, ok := s.fallback[oracle]; ok {
+			result = append(result, row)
+		}
+	}
+	return result, nil
+}
+
+func TestDisplayPrintingsChoosesFirstOwnedOrWishlistCandidate(t *testing.T) {
+	reader := &printingReaderStub{fallback: map[string]model.DeckPrinting{
+		"fallback": {UUID: "arbitrary", OracleID: "fallback"},
+	}}
+	candidates := []model.DeckPersonalPrinting{
+		{UUID: "newest-wish-for-owned", OracleID: "owned"},
+		{UUID: "z-wish-new", OracleID: "wish"},
+		{UUID: "z-owned-new", OracleID: "owned", Owned: true},
+		{UUID: "a-wish-old", OracleID: "wish"},
+		{UUID: "a-owned-old", OracleID: "owned", Owned: true},
+		{UUID: "z-owned-new", OracleID: "owned"},
+	}
+	ids, err := selectDisplayPrintings(context.Background(), reader, []string{"fallback", "owned", "wish"}, candidates)
+	if err != nil || !reflect.DeepEqual(ids, []string{"arbitrary", "z-owned-new", "z-wish-new"}) {
+		t.Fatalf("creation order or source priority changed: ids=%v error=%v", ids, err)
+	}
+	if !reflect.DeepEqual(reader.fallbackCalls, [][]string{{"fallback"}}) {
+		t.Fatalf("personal candidates triggered a Card DB selection query: %v", reader.fallbackCalls)
+	}
+}
+
+func TestDisplayPrintingsKeepsSelectedUUIDAndRejectsMissingData(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		reader := &printingReaderStub{fallback: map[string]model.DeckPrinting{
+			"oracle": {UUID: "replacement", OracleID: "oracle"},
+		}}
+		candidates := []model.DeckPersonalPrinting{
+			{UUID: "selected", OracleID: "oracle", Owned: owned},
+			{UUID: "other-personal", OracleID: "oracle", Owned: owned},
+		}
+		ids, err := selectDisplayPrintings(context.Background(), reader, []string{"oracle"}, candidates)
+		if err != nil || !reflect.DeepEqual(ids, []string{"selected"}) || len(reader.fallbackCalls) != 0 {
+			t.Fatalf("personal UUID was replaced: ids=%v error=%v fallback=%v", ids, err, reader.fallbackCalls)
+		}
+		if err := validateDeckPrinting(model.CardSummary{}, ids[0], "oracle"); err == nil {
+			t.Fatal("missing selected printing was accepted")
+		}
+	}
+}
+
+func TestDeckPrintingValidationRequiresTheSelectedUUIDAndOracle(t *testing.T) {
+	oracle, other := "oracle", "other"
+	valid := model.CardSummary{PrintingUUID: "selected", OracleID: &oracle}
+	if err := validateDeckPrinting(valid, "selected", oracle); err != nil {
+		t.Fatal(err)
+	}
+	for _, card := range []model.CardSummary{
+		{},
+		{PrintingUUID: "other-printing", OracleID: &oracle},
+		{PrintingUUID: "selected"},
+		{PrintingUUID: "selected", OracleID: &other},
+	} {
+		if err := validateDeckPrinting(card, "selected", oracle); err == nil {
+			t.Fatalf("missing or mismatched printing accepted: %+v", card)
+		}
+	}
+}
+
+func TestDisplayPrintingsSkipsEmptyScopeAndBatchesOnlyUnselectedOracles(t *testing.T) {
+	ids, err := selectDisplayPrintings(context.Background(), nil, nil, []model.DeckPersonalPrinting{{UUID: "unused", OracleID: "unused", Owned: true}})
+	if err != nil || ids == nil || len(ids) != 0 {
+		t.Fatalf("empty scope=%v error=%v", ids, err)
+	}
+	for _, personal := range []bool{false, true} {
+		reader := &printingReaderStub{fallback: map[string]model.DeckPrinting{}}
+		var oracles, want []string
+		var candidates []model.DeckPersonalPrinting
+		for i := 0; i < 501; i++ {
+			oracle, printing := fmt.Sprintf("oracle-%03d", i), fmt.Sprintf("printing-%03d", i)
+			oracles, want = append(oracles, oracle), append(want, printing)
+			if personal {
+				candidates = append(candidates, model.DeckPersonalPrinting{UUID: printing, OracleID: oracle, Owned: true})
+			} else {
+				reader.fallback[oracle] = model.DeckPrinting{UUID: printing, OracleID: oracle}
+			}
+		}
+		ids, err := selectDisplayPrintings(context.Background(), reader, oracles, candidates)
+		if err != nil || !reflect.DeepEqual(ids, want) {
+			t.Fatalf("personal=%v ids=%v error=%v", personal, ids, err)
+		}
+		if personal && len(reader.fallbackCalls) != 0 {
+			t.Fatalf("personal selection queried Card DB: %v", reader.fallbackCalls)
+		}
+		if !personal && (len(reader.fallbackCalls) != 2 || len(reader.fallbackCalls[0]) != 500 || len(reader.fallbackCalls[1]) != 1) {
+			t.Fatalf("unselected Oracles were not batched: %v", reader.fallbackCalls)
+		}
+	}
+}
+
+func TestDisplayPrintingsPreservesReadFailuresCancellationAndMissingIdentity(t *testing.T) {
+	failure := errors.New("read failed")
+	if _, err := selectDisplayPrintings(context.Background(), &printingReaderStub{fallbackErr: failure}, []string{"oracle"}, nil); !errors.Is(err, failure) {
+		t.Fatalf("read error lost: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := selectDisplayPrintings(ctx, &printingReaderStub{}, []string{"oracle"}, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("request cancellation lost: %v", err)
+	}
+	_, err := selectDisplayPrintings(context.Background(), &printingReaderStub{}, []string{"missing"}, nil)
+	var missing *missingDeckOracleError
+	if !errors.As(err, &missing) || missing.OracleID != "missing" {
+		t.Fatalf("missing valid main entry accepted: %v", err)
+	}
+}
 
 func TestDeckContextKeepsEveryFace(t *testing.T) {
 	front, back := "front text", "back text"
@@ -122,7 +252,7 @@ func TestSaveReferenceErrorsUseOriginalOracleAndCoverFields(t *testing.T) {
 
 func TestContextMissingOracleUsesOriginalArrayPosition(t *testing.T) {
 	oracles := []string{"z-first", "a-missing", "b-missing"}
-	_, err := selectDeckPrintings(oracles, []model.DeckPrinting{{UUID: "printing", OracleID: oracles[0]}}, nil)
+	_, err := selectDisplayPrintings(context.Background(), &printingReaderStub{fallback: map[string]model.DeckPrinting{oracles[0]: {UUID: "printing", OracleID: oracles[0]}}}, oracles, nil)
 	var appErr *apperror.Error
 	if !errors.As(contextReferenceError(err, oracles), &appErr) || appErr.Code != apperror.CodeCardReferenceInvalid || len(appErr.Details) != 1 || appErr.Details[0].Field != "oracle_ids[1]" {
 		t.Fatalf("missing Oracle error = %v", appErr)
@@ -513,35 +643,5 @@ func TestDeckCursorsBindScope(t *testing.T) {
 		if !suggestionEligible(query) {
 			t.Errorf("eligible suggestion %q rejected", query)
 		}
-	}
-}
-
-func TestSelectDeckPrintingsKeepsRequestedOrderAndRejectsMissingOracle(t *testing.T) {
-	candidates := []model.DeckPrinting{
-		{UUID: "fallback", OracleID: "first"},
-		{UUID: "owned", OracleID: "first"},
-		{UUID: "second-printing", OracleID: "second"},
-	}
-	ids, err := selectDeckPrintings([]string{"second", "first"}, candidates, map[string]model.DeckPrintingState{"owned": {Owned: true}})
-	if err != nil || len(ids) != 2 || ids[0] != "second-printing" || ids[1] != "owned" {
-		t.Fatalf("selected=%v error=%v", ids, err)
-	}
-	if _, err := selectDeckPrintings([]string{"missing"}, candidates, nil); err == nil {
-		t.Fatal("missing Oracle printing accepted")
-	}
-}
-
-func TestDeckPrintingPreferenceUsesTierThenDateThenUUID(t *testing.T) {
-	oldDate := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
-	newDate := oldDate.AddDate(20, 0, 0)
-	owned := model.DeckPrinting{UUID: "owned", ReleasedAt: &oldDate}
-	wishlist := model.DeckPrinting{UUID: "wish", ReleasedAt: &newDate}
-	latest := model.DeckPrinting{UUID: "latest", ReleasedAt: &newDate}
-	states := map[string]model.DeckPrintingState{"owned": {Owned: true, Included: true}, "wish": {Included: true}}
-	if !preferredDeckPrinting(owned, wishlist, states) || !preferredDeckPrinting(wishlist, latest, states) || preferredDeckPrinting(latest, owned, states) {
-		t.Fatal("printing preference ignored ownership or wishlist")
-	}
-	if !preferredDeckPrinting(latest, model.DeckPrinting{UUID: "a", ReleasedAt: &oldDate}, nil) || !preferredDeckPrinting(model.DeckPrinting{UUID: "a", ReleasedAt: &newDate}, latest, nil) {
-		t.Fatal("printing date or UUID tie ordering changed")
 	}
 }

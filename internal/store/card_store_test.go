@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,6 +13,50 @@ import (
 
 	"mtgnissa/internal/model"
 )
+
+func TestDeckPrintingQueriesUseOrderedAppCandidatesAndLimitEachFallback(t *testing.T) {
+	oracles := []string{"first", "second"}
+	query, args, err := sqlx.In(deckPersonalPrintingsQuery, oracles, oracles)
+	if err != nil || !reflect.DeepEqual(args, []any{"first", "second", "first", "second"}) {
+		t.Fatalf("personal values were not bound: query=%s args=%v error=%v", query, args, err)
+	}
+	for _, fragment := range []string{"r.oracle_id,r.printing_uuid", "TRUE AS owned,c.created_at", "FALSE AS owned,w.created_at", "UNION ALL", "ORDER BY created_at DESC,printing_uuid ASC"} {
+		if !strings.Contains(query, fragment) {
+			t.Fatalf("personal candidates lost scope, source, or creation order: missing %q in %s", fragment, query)
+		}
+	}
+	if strings.Count(query, "r.oracle_id IN (?, ?)") != 2 {
+		t.Fatalf("personal candidates crossed requested Oracle scope: %s", query)
+	}
+	for _, forbidden := range []string{"mtgnissa_card", "released_at", "GROUP BY", "MIN(", "LIMIT", "first", "second"} {
+		if strings.Contains(query, forbidden) {
+			t.Fatalf("SQL selected a representative or read Card DB metadata: %s", query)
+		}
+	}
+	query, args, err = sqlx.In(deckFallbackPrintingsQuery, []string{"first", "second"})
+	if err != nil || !reflect.DeepEqual(args, []any{"first", "second"}) {
+		t.Fatalf("fallback values were not bound: %s %v %v", query, args, err)
+	}
+	for _, fragment := range []string{
+		"c.oracle_id=wanted.oracle_id AND c.face_index IN (-1,0)",
+		"p.card_uuid=c.uuid", "LIMIT 1) AS printing_uuid",
+		"SELECT DISTINCT oracle_id FROM mtgnissa_card WHERE oracle_id IN (?, ?)",
+	} {
+		if !strings.Contains(query, fragment) {
+			t.Fatalf("fallback is not bounded per Oracle: missing %q in %s", fragment, query)
+		}
+	}
+	for _, forbidden := range []string{"ORDER BY", "released_at", "oracle_text", "card_translation", "language_code", "first", "second"} {
+		if strings.Contains(query, forbidden) {
+			t.Fatalf("fallback reads or sorts unnecessary data: %s", query)
+		}
+	}
+	tx := &CardTx{}
+	fallback, err := tx.DeckFallbackPrintings(context.Background(), nil)
+	if err != nil || fallback == nil || len(fallback) != 0 {
+		t.Fatalf("empty fallback scope=%v error=%v", fallback, err)
+	}
+}
 
 func TestPrintingReferenceCapturesQueryMetadata(t *testing.T) {
 	now := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
