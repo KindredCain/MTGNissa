@@ -3976,7 +3976,7 @@
           },
           "can_be_commander": {
             "type": "boolean",
-            "description": "Backend authority for this release: at least one individual face must contain Legendary and at least one of Creature, Planeswalker or Vehicle. Tokens from different faces are not combined. This flag does not assert full Commander-format legality. The backend revalidates eligibility during save and code parsing."
+            "description": "Reads commander_leader from the printing's main face, sourced from MTGJSON leadershipSkills.commander. The backend revalidates eligibility during save and code parsing; this flag does not assert full Commander-format legality."
           }
         },
         "required": [

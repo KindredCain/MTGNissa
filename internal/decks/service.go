@@ -473,7 +473,7 @@ func normalizeSave(id uint64, name string, input model.DeckSave, refs map[string
 			if err != nil {
 				return result, err
 			}
-			if section.Type == "commander" && !statistics(refs[card.PrintingUUID]).CanBeCommander {
+			if section.Type == "commander" && !refs[card.PrintingUUID].CommanderLeader {
 				return result, fieldError(field, "commander_card_not_eligible")
 			}
 			key := [2]string{section.Type, oracle}

@@ -72,10 +72,11 @@ type DeckPersonal struct {
 
 // DeckCardData combines a selected printing with the raw attributes used by decks.
 type DeckCardData struct {
-	Card         CardSummary
-	Faces        []CardFace
-	ProducedMana []string
-	OracleTags   []string
+	Card            CardSummary
+	Faces           []CardFace
+	ProducedMana    []string
+	OracleTags      []string
+	CommanderLeader bool
 }
 
 // DeckCardStatistics contains authoritative, unweighted properties for editor statistics.

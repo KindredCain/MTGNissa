@@ -107,8 +107,8 @@ func TestSaveMergesLogicalCardsAndValidatesCoverAndCommander(t *testing.T) {
 	legendary := "Legendary Planeswalker — Nissa"
 	ordinary := "Artifact"
 	refs := map[string]model.DeckCardData{
-		"en":    {Card: model.CardSummary{OracleID: &oracle, Name: "Nissa"}, Faces: []model.CardFace{{TypeLine: &legendary}}},
-		"ja":    {Card: model.CardSummary{OracleID: &oracle, Name: "Nissa"}, Faces: []model.CardFace{{TypeLine: &legendary}}},
+		"en":    {Card: model.CardSummary{OracleID: &oracle, Name: "Nissa"}, Faces: []model.CardFace{{TypeLine: &legendary}}, CommanderLeader: true},
+		"ja":    {Card: model.CardSummary{OracleID: &oracle, Name: "Nissa"}, Faces: []model.CardFace{{TypeLine: &legendary}}, CommanderLeader: true},
 		"other": {Card: model.CardSummary{OracleID: &other, Name: "Other"}, Faces: []model.CardFace{{TypeLine: &ordinary}}},
 		"null":  {Card: model.CardSummary{Name: "No Oracle"}},
 	}
@@ -148,22 +148,12 @@ func TestSaveMergesLogicalCardsAndValidatesCoverAndCommander(t *testing.T) {
 	}
 }
 
-func TestStatisticsRespectFacesMainManaAndCommanderEligibility(t *testing.T) {
+func TestStatisticsRespectFacesAndMainMana(t *testing.T) {
 	sorcery, land := "Sorcery", "Land — Forest"
 	data := model.DeckCardData{Card: model.CardSummary{CMC: 3}, Faces: []model.CardFace{{TypeLine: &sorcery}, {TypeLine: &land}}, ProducedMana: []string{"G"}}
 	stats := statistics(data)
 	if !reflect.DeepEqual(stats.TypeGroups, []string{"land", "sorcery"}) || !stats.IsLand || stats.CanBeCommander || stats.ProducedMana[0] != "G" {
 		t.Fatalf("multiface stats=%#v", stats)
-	}
-	legendary, creature := "Legendary Artifact", "Creature — Vehicle"
-	data.Faces = []model.CardFace{{TypeLine: &legendary}, {TypeLine: &creature}}
-	if statistics(data).CanBeCommander {
-		t.Fatal("commander eligibility combined different faces")
-	}
-	vehicle := "Legendary Artifact — Vehicle"
-	data.Faces = []model.CardFace{{TypeLine: &vehicle}}
-	if !statistics(data).CanBeCommander || statistics(data).TypeGroups[0] != "artifact" {
-		t.Fatal("legendary vehicle eligibility changed")
 	}
 	for _, test := range []struct {
 		Cost string
@@ -172,6 +162,40 @@ func TestStatisticsRespectFacesMainManaAndCommanderEligibility(t *testing.T) {
 		if hasColorlessCost(&test.Cost) != test.Want {
 			t.Errorf("colorless classification %s", test.Cost)
 		}
+	}
+}
+
+func TestCommanderEligibilityUsesDedicatedFlag(t *testing.T) {
+	ordinary, legendary := "Creature — Human", "Legendary Creature — Human"
+	for _, test := range []struct {
+		Name  string
+		Faces []model.CardFace
+		Flag  bool
+	}{
+		{Name: "flag permits nonlegendary", Faces: []model.CardFace{{TypeLine: &ordinary}}, Flag: true},
+		{Name: "flag rejects legendary", Faces: []model.CardFace{{TypeLine: &legendary}}, Flag: false},
+		{Name: "missing type does not override flag", Flag: true},
+		{Name: "secondary face cannot grant eligibility", Faces: []model.CardFace{{TypeLine: &ordinary}, {TypeLine: &legendary}}, Flag: false},
+	} {
+		t.Run(test.Name, func(t *testing.T) {
+			oracle := "oracle"
+			data := model.DeckCardData{Card: model.CardSummary{OracleID: &oracle, Name: "Example"}, Faces: test.Faces, CommanderLeader: test.Flag}
+			if got := statistics(data).CanBeCommander; got != test.Flag {
+				t.Fatalf("statistics commander eligibility = %v, want %v", got, test.Flag)
+			}
+			input := model.DeckSave{Sections: []model.DeckSaveSection{{Type: "commander", Cards: []model.DeckSaveCard{{PrintingUUID: "printing", Quantity: 1}}}}}
+			_, err := normalizeSave(1, "Example", input, map[string]model.DeckCardData{"printing": data})
+			if test.Flag {
+				if err != nil {
+					t.Fatalf("eligible commander rejected: %v", err)
+				}
+				return
+			}
+			var appErr *apperror.Error
+			if !errors.As(err, &appErr) || appErr.Code != apperror.CodeValidationFailed || len(appErr.Details) != 1 || appErr.Details[0].Reason != "commander_card_not_eligible" {
+				t.Fatalf("ineligible commander error = %v", err)
+			}
+		})
 	}
 }
 

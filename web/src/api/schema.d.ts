@@ -705,7 +705,7 @@ export interface components {
       oracle_tags: string[];
       /** @description True if any Oracle face has Land as an English main card type. Mana curves and average mana value exclude such cards, even when the selected main face is not a land. */
       is_land: boolean;
-      /** @description Backend authority for this release: at least one individual face must contain Legendary and at least one of Creature, Planeswalker or Vehicle. Tokens from different faces are not combined. This flag does not assert full Commander-format legality. The backend revalidates eligibility during save and code parsing. */
+      /** @description Reads commander_leader from the printing's main face, sourced from MTGJSON leadershipSkills.commander. The backend revalidates eligibility during save and code parsing; this flag does not assert full Commander-format legality. */
       can_be_commander: boolean;
     };
     DeckContextResponse: {

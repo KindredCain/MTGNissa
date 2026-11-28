@@ -195,7 +195,7 @@ function Editor({ initial }: { initial: Deck }) {
             if (type === "commander" && !context.statistics.can_be_commander)
               throw new ApiError(
                 "validation_failed",
-                "指挥官必须为传奇生物、传奇鹏洛客或传奇载具。",
+                "该卡牌不具备指挥官资格，未修改当前卡组。",
               );
             return context_card(context, card.quantity);
           }),

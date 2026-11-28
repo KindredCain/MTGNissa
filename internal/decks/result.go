@@ -9,7 +9,7 @@ import (
 var typePriority = []string{"land", "creature", "planeswalker", "instant", "sorcery", "enchantment", "artifact", "other"}
 
 func statistics(data model.DeckCardData) model.DeckCardStatistics {
-	result := model.DeckCardStatistics{CMC: data.Card.CMC, ManaCost: data.Card.ManaCost, Colors: append([]string{}, data.Card.Colors...), ProducedMana: append([]string{}, data.ProducedMana...), OracleTags: append([]string{}, data.OracleTags...), TypeGroups: []string{}}
+	result := model.DeckCardStatistics{CMC: data.Card.CMC, ManaCost: data.Card.ManaCost, Colors: append([]string{}, data.Card.Colors...), ProducedMana: append([]string{}, data.ProducedMana...), OracleTags: append([]string{}, data.OracleTags...), TypeGroups: []string{}, CanBeCommander: data.CommanderLeader}
 	types := map[string]bool{}
 	for _, face := range data.Faces {
 		if face.TypeLine == nil {
@@ -18,13 +18,6 @@ func statistics(data model.DeckCardData) model.DeckCardStatistics {
 		main := strings.SplitN(*face.TypeLine, "—", 2)[0]
 		for _, token := range strings.Fields(main) {
 			types[strings.ToLower(token)] = true
-		}
-		words := map[string]bool{}
-		for _, token := range strings.Fields(*face.TypeLine) {
-			words[token] = true
-		}
-		if words["Legendary"] && (words["Creature"] || words["Planeswalker"] || words["Vehicle"]) {
-			result.CanBeCommander = true
 		}
 	}
 	for _, kind := range typePriority[:len(typePriority)-1] {

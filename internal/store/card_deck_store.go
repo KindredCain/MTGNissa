@@ -13,7 +13,8 @@ import (
 
 type deckFaceRow struct {
 	faceRow
-	ProducedMana *string `db:"produced_mana"`
+	ProducedMana    *string `db:"produced_mana"`
+	CommanderLeader bool    `db:"commander_leader"`
 }
 
 type deckTagRow struct {
@@ -78,7 +79,7 @@ func (s *CardTx) DeckCoverSummaries(ctx context.Context, ids []string) (map[stri
 func deckCardsByPrinting(ctx context.Context, tx *sqlx.Tx, ids []string) (map[string]model.DeckCardData, error) {
 	result := make(map[string]model.DeckCardData)
 	for start := 0; start < len(ids); start += 500 {
-		query, args, err := sqlx.In(strings.Replace(printingQuery, "SELECT ", "SELECT c.produced_mana,", 1)+" WHERE p.uuid IN (?)", ids[start:min(start+500, len(ids))])
+		query, args, err := sqlx.In(strings.Replace(printingQuery, "SELECT ", "SELECT c.produced_mana,main.commander_leader,", 1)+" WHERE p.uuid IN (?)", ids[start:min(start+500, len(ids))])
 		if err != nil {
 			return nil, err
 		}
@@ -107,7 +108,7 @@ func deckCardsByPrinting(ctx context.Context, tx *sqlx.Tx, ids []string) (map[st
 			if group[0].ProducedMana != nil && *group[0].ProducedMana != "" {
 				produced = strings.Split(*group[0].ProducedMana, ",")
 			}
-			result[card.PrintingUUID] = model.DeckCardData{Card: card, Faces: texts, ProducedMana: produced, OracleTags: []string{}}
+			result[card.PrintingUUID] = model.DeckCardData{Card: card, Faces: texts, ProducedMana: produced, OracleTags: []string{}, CommanderLeader: group[0].CommanderLeader}
 		}
 	}
 	return result, nil

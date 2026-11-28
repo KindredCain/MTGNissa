@@ -70,7 +70,7 @@ func (s *Service) ParseCode(ctx context.Context, id uint64, source string) (mode
 	merged := map[[2]string]uint64{}
 	for i, card := range entries {
 		line := entryLines[i]
-		if card.Section == "commander" && !statistics(data[card.OracleID]).CanBeCommander {
+		if card.Section == "commander" && !data[card.OracleID].CommanderLeader {
 			issues = append(issues, apperror.Detail{Line: line.Line, Reason: "commander_card_not_eligible", Input: line.Name})
 		}
 		key := [2]string{card.Section, card.OracleID}

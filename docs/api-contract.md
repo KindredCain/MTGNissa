@@ -832,7 +832,7 @@ counted_total
             "type_groups": ["planeswalker"],
             "oracle_tags": ["Card Advantage"],
             "is_land": false,
-            "can_be_commander": true
+            "can_be_commander": false
           },
           "exception": {"type": "shortage", "missing_quantity": 1}
         }
@@ -883,7 +883,7 @@ counted_total
 |  | `colors`、`produced_mana`、`oracle_tags` | string[] | 否 | 无值时为 `[]` |
 |  | `type_groups` | `deck_card_type_group[]` | 否 | 用于统计的多值类型集合；至少一项，去重后按类型归类优先级返回 |
 |  | `is_land` | boolean | 否 | 是否为地牌 |
-|  | `can_be_commander` | boolean | 否 | 是否符合本期“传奇生物、传奇鹏洛客或传奇载具可以进入指挥官区”的业务规则；不是“是否为传奇”的属性值 |
+|  | `can_be_commander` | boolean | 否 | 当前印刷主牌面的 `commander_leader`，表示是否可进入指挥官区 |
 
 顶层 `cover_printing_uuid` 类型为 `string | null`。后端读取数据库中的 `deck.cover_oracle_id`，按与卡组牌张相同的统一展示版本规则选择具体印刷，并把选中记录的 `printing_uuid` 返回；未配置封面时为 `null`。非空值必须与 `sections` 中该封面逻辑卡对应的 `DeckCardDTO.printing_uuid` 一致，前端直接用它标记当前封面并初始化待提交值，不再接收或处理封面的 `oracle_id`。用户重新选择封面时，将待提交值改为被点击卡牌的 `printing_uuid`；保存成功返回的 `cover_printing_uuid` 可能因后端重新选择展示版本而与请求值不同，前端以响应为准。顶层 `sections` 必须按 `commander`、`mainboard`、`sideboard`、`maybeboard` 顺序返回四项。`summary.counted_total` 统计指挥官、主牌和备牌，备选不计入；`collection_rate` 范围为 0 至 1，`counted_total = 0` 时固定为 0。两个异常汇总对象均包含非负的 `distinct_cards` 和 `missing_quantity`，没有对应异常时仍返回两个零值。统计范围由前端根据外层 `DeckSectionDTO.type` 选择，不能通过删除非统计分区的原始属性来表达；同一逻辑卡同时位于不同分区时，各分区中的 `DeckCardDTO` 独立携带本区数量和同一份统计属性。
 
@@ -897,7 +897,7 @@ counted_total
 
 普通牌列按神器、生物、结界、瞬间、法术、鹏洛客、地的既定显示顺序排列，`other` 固定追加在地之后。页面中没有任何 `type_group = other` 的牌时不渲染该列；任一可见区域出现该类型时，三个区域共同保留最右侧 `other` 列坐标，仅在实际有牌的区域渲染标题和牌张。可用宽度足够时内容区向右扩展；不足时保持既定列宽和间距并启用区域横向滚动，不得换行、压缩卡图或缩小交互目标。编辑状态中加入或移除最后一张 `other` 牌时，前端同步显示或隐藏该列并重新计算溢出。
 
-`can_be_commander` 由后端按卡面计算：同一个 `card_uuid` 对应的英文 Oracle 类型栏必须包含 `Legendary`，并且同时包含 `Creature`、`Planeswalker`、`Vehicle` 三个类型词元中的至少一个，才返回 `true`。不得把不同卡面的类型词元合并判断，也不得由前端解析英文或中文类型栏。该字段只表达本期允许进入 `commander` 分区的条件，不等同于完整的 Commander 赛制合法性校验。
+`can_be_commander` 读取当前印刷主牌面的 `mtgnissa_card.commander_leader`，来源为 MTGJSON `leadershipSkills.commander`；后端不从类型栏推导，前端直接使用返回值。该字段只判断指挥官资格，不代表完整的 Commander 赛制合法性。
 
 - 卡组牌张使用具体展示版本的 `printing_uuid` 发起请求，同时把 `oracle_id` 作为只读属性返回。前端用 `oracle_id` 在本地判断同一逻辑卡、合并同分区数量，用 `printing_uuid` 展示、跳转和保存；后端保存前再次把 `printing_uuid` 解析为 `oracle_id`，不得信任客户端回传逻辑身份。
 - 后端按“拥有版本 → 愿望单版本 → 最新印刷版本；同层发行日期降序；同日 `printing_uuid` 升序”选择用于展示和详情跳转的 `card`。
@@ -937,7 +937,7 @@ counted_total
 - 保存请求中的 `cover_printing_uuid` 不存在或已经失效时返回 `422 card_reference_invalid`，`details[].field` 为 `cover_printing_uuid`；记录存在但没有 `oracle_id` 时返回 `422 deck_card_not_supported` 并使用同一字段路径。任一失败都不允许部分保存。
 - 标准代码中的拼牌（`layout = split`）使用完整英文牌名，其他牌使用主牌面英文名。
 - 保存请求中任一 `printing_uuid` 不存在或已经失效时返回 `422 card_reference_invalid`，以 `sections[n].cards[m].printing_uuid` 定位；记录存在但没有 `oracle_id` 时返回 `422 deck_card_not_supported` 并使用相同字段路径。任一失败都不允许部分保存。
-- 保存前，后端必须按与 `can_be_commander` 相同的权威规则重新校验 `commander` 分区中的每张牌。任一牌不符合“传奇生物、传奇鹏洛客或传奇载具”条件时返回 `422 validation_failed`，以 `sections[n].cards[m].printing_uuid` 定位，并在该明细中返回 `reason: "commander_card_not_eligible"`；不得自动移入主牌，也不得部分保存。客户端回传内容不能绕过该校验。
+- 保存前，后端必须读取提交印刷主牌面的 `commander_leader` 重新校验 `commander` 分区中的每张牌。值为 `false` 时返回 `422 validation_failed`，以 `sections[n].cards[m].printing_uuid` 定位，并在该明细中返回 `reason: "commander_card_not_eligible"`；不得自动移入主牌，也不得部分保存。客户端回传内容不能绕过该校验。
 - 不检查客户端读取卡组后的数据库状态，也不判断提交内容是否来自旧页面。同一 App DB 事务中锁定目标卡组、替换 `deck_card` 并更新名称、封面逻辑卡和标准代码；并发保存按取得目标卡组写锁的顺序串行执行，最后一次成功提交的完整编辑态成为当前权威状态。
 - 规范化后的名称、封面逻辑卡、分区和数量均与当前权威状态相同时，不替换明细、不更新 `updated_at`，也不写“修改卡组”日志，直接返回当前完整详情。
 - 成功返回更新后的完整卡组详情。
