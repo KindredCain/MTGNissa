@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import { api } from "../api/client";
 import { language_name } from "../shared/display-names";
@@ -20,19 +20,41 @@ import styles from "../cards/cards.module.css";
 import { Icon } from "../ui/Icon";
 export function Component() {
   const { set_code = "" } = useParams(),
-    client = useQueryClient();
+    client = useQueryClient(),
+    pending_search = useRef<QueryKey | null>(null);
   const { params, update } = useURLState(async (next, current) => {
+    if (pending_search.current) {
+      void client.cancelQueries({
+        queryKey: pending_search.current,
+        exact: true,
+      });
+      pending_search.current = null;
+    }
     if (next.get("q") === current.get("q")) return;
     const query = {
       set_code,
       language: next.get("language") ?? "",
       q: next.get("q") ?? undefined,
     };
-    await client.fetchQuery({
-      queryKey: ["cards", "set", query],
-      queryFn: ({ signal }) => api.get("/api/v1/cards", query, { signal }),
-    });
+    const key = ["cards", "set", query] as const;
+    pending_search.current = key;
+    try {
+      await client.fetchQuery({
+        queryKey: key,
+        queryFn: ({ signal }) => api.get("/api/v1/cards", query, { signal }),
+      });
+    } finally {
+      if (pending_search.current === key) pending_search.current = null;
+    }
   });
+  useEffect(
+    () => () => {
+      const key = pending_search.current;
+      pending_search.current = null;
+      if (key) void client.cancelQueries({ queryKey: key, exact: true });
+    },
+    [client, set_code, params],
+  );
   return <SetCards set_code={set_code} params={params} update={update} />;
 }
 function SetCards({

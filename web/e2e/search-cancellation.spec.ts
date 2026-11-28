@@ -12,7 +12,11 @@ async function hold_searches(page: Page) {
         location.href,
       );
       const q = url.searchParams.get("q") ?? "";
-      if (url.pathname.endsWith("/search") && q.startsWith("hold-")) {
+      if (
+        (url.pathname.endsWith("/search") ||
+          url.pathname === "/api/v1/cards") &&
+        q.startsWith("hold-")
+      ) {
         const search = { q, aborted: false };
         searches.push(search);
         return new Promise<Response>((_resolve, reject) => {
@@ -112,3 +116,65 @@ for (const action of ["close", "navigate"] as const) {
     }
   });
 }
+
+test("Set card name search cancels replaced and abandoned imperative requests", async ({
+  page,
+}) => {
+  await mock_api(page);
+  await hold_searches(page);
+  await page.goto("/sets/KLD/cards?language=en");
+  const input = page.getByRole("textbox", { name: "按卡名关键字搜索" });
+  await input.fill("accepted");
+  await input.press("Enter");
+  await expect(page).toHaveURL(/q=accepted/);
+  const first_card = page.getByRole("link", {
+    name: "查看测试卡牌 1",
+    exact: true,
+  });
+  await expect(first_card).toBeVisible();
+  await page.route("**/api/v1/cards?**", (route) => {
+    if (new URL(route.request().url()).searchParams.get("q") !== "failure")
+      return route.fallback();
+    return route.fulfill({
+      status: 503,
+      json: {
+        status: 503,
+        data: null,
+        error: { code: "dependency_unavailable", message: "Search failed" },
+        request_id: "test",
+      },
+    });
+  });
+  await input.fill("failure");
+  await input.press("Enter");
+  const error = page.getByRole("dialog", { name: "操作失败" });
+  await expect(error).toBeVisible();
+  await expect(page).toHaveURL(/q=accepted/);
+  await error.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(first_card).toBeVisible();
+  await input.fill("hold-first");
+  await input.press("Enter");
+  await expect
+    .poll(() => held_searches(page))
+    .toEqual([{ q: "hold-first", aborted: false }]);
+  await input.fill("hold-second");
+  await input.press("Enter");
+  await expect
+    .poll(() => held_searches(page))
+    .toEqual([
+      { q: "hold-first", aborted: true },
+      { q: "hold-second", aborted: false },
+    ]);
+  await page
+    .getByRole("navigation", { name: "主导航" })
+    .getByRole("link", { name: "卡组", exact: true })
+    .click();
+  await expect(page).toHaveURL("/decks");
+  await expect
+    .poll(() => held_searches(page))
+    .toEqual([
+      { q: "hold-first", aborted: true },
+      { q: "hold-second", aborted: true },
+    ]);
+  await expect(page.getByRole("dialog", { name: "操作失败" })).toHaveCount(0);
+});

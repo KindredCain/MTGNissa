@@ -35,12 +35,15 @@ func TestSearchTimeoutScopeAndWriteGrace(t *testing.T) {
 		target string
 		search bool
 	}{
+		{http.MethodGet, "/api/v1/cards", "/api/v1/cards?set_code=PLST&language=en", true},
 		{http.MethodGet, "/api/v1/search", "/api/v1/search?q=rare", true},
 		{http.MethodGet, "/api/v1/decks/:deck_id/cards/search", "/api/v1/decks/7/cards/search?q=rare", true},
 		{http.MethodPost, "/api/v1/search", "/api/v1/search", false},
 		{http.MethodGet, "/api/v1/decks/:deck_id/cards/name_suggestions", "/api/v1/decks/7/cards/name_suggestions", false},
 		{http.MethodGet, "/api/v1/decks/:deck_id/cards/:printing_uuid/preview", "/api/v1/decks/7/cards/card/preview", false},
 		{http.MethodGet, "/api/v1/decks/:deck_id", "/api/v1/decks/7", false},
+		{http.MethodGet, "/api/v1/cards/:printing_uuid", "/api/v1/cards/card", false},
+		{http.MethodGet, "/api/v1/tokens", "/api/v1/tokens?set_code=TST", false},
 	}
 	for _, test := range tests {
 		t.Run(test.method+" "+test.target, func(t *testing.T) {
@@ -85,7 +88,7 @@ func TestSearchWriteDeadlineFailureStopsHandler(t *testing.T) {
 }
 
 func TestSearchClientDisconnectCancelsHandler(t *testing.T) {
-	for _, path := range []string{"/api/v1/search", "/api/v1/decks/:deck_id/cards/search"} {
+	for _, path := range []string{"/api/v1/cards", "/api/v1/search", "/api/v1/decks/:deck_id/cards/search"} {
 		t.Run(path, func(t *testing.T) {
 			started := make(chan struct{})
 			finished := make(chan error, 1)

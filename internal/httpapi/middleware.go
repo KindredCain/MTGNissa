@@ -33,7 +33,8 @@ func requestTimeout(timeout time.Duration) gin.HandlerFunc {
 		}
 		executionTimeout := timeout
 		longRequest := c.Request.Method == http.MethodGet &&
-			(c.FullPath() == "/api/v1/search" || c.FullPath() == "/api/v1/decks/:deck_id/cards/search")
+			(c.FullPath() == "/api/v1/cards" || c.FullPath() == "/api/v1/search" ||
+				c.FullPath() == "/api/v1/decks/:deck_id/cards/search")
 		if longRequest {
 			executionTimeout = config.HTTPSearchTimeout
 		}

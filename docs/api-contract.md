@@ -1249,7 +1249,7 @@ App DB 只保存 UTC `occurred_at`，不持久化 `operation_date`。每次日�
 | 422 | `deck_card_not_supported` | 请求的 `printing_uuid` 没有逻辑卡牌身份，不能加入卡组 |
 | 500 | `internal_error` | 未预期服务端错误 |
 | 503 | `dependency_unavailable` | Card DB 或 App DB 暂不可用 |
-| 504 | `request_timeout` | 同步请求超过执行期限：全局搜索及卡组增加卡牌搜索为 180 秒，其余为 30 秒 |
+| 504 | `request_timeout` | 同步请求超过执行期限：普通 Set 卡牌列表、全局搜索及卡组增加卡牌搜索为 180 秒，其余为 30 秒 |
 
 全局卡牌搜索无法完整识别语法时不是错误，必须回退名称查询并返回 `200`。合法查询零结果、空收藏、空愿望单、空卡组和空日志同样返回 `200`。
 
