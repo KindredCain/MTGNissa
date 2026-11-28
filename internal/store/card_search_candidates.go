@@ -171,3 +171,47 @@ func appendSearchCandidateMatch(candidates *goqu.SelectDataset, node *model.Sear
 func minimumSearchVersion(left, right exp.Expression) exp.LiteralExpression {
 	return goqu.L("COALESCE(LEAST(?, ?), ?, ?)", left, right, left, right)
 }
+
+func containsSearchName(node *model.SearchExpression) bool {
+	if node == nil {
+		return false
+	}
+	return node.Kind == "atom" && node.Condition.Field == "name" || containsSearchName(node.Left) || containsSearchName(node.Right)
+}
+
+func searchNamedOracleSet(node *model.SearchExpression) (*goqu.SelectDataset, error) {
+	return searchCandidates(node, true)
+}
+
+func searchNameOracleSet(condition model.SearchCondition) *goqu.SelectDataset {
+	pattern := "%" + escapeLike(condition.Value) + "%"
+	base := mysqlDialect.From(goqu.T("mtgnissa_card").As("f")).
+		Where(goqu.I("f.oracle_id").IsNotNull(), goqu.I("f.oracle_id").Neq(""))
+	flavorNames := base.Select(goqu.I("f.oracle_id"), goqu.MIN(goqu.I("f.uuid")).As("flavor_uuid"), goqu.L("NULL").As("printing_uuid")).
+		Where(goqu.I("f.flavor_name").IsNotNull(), goqu.L("? LIKE ? ESCAPE '='", goqu.I("f.flavor_name"), pattern)).GroupBy(goqu.I("f.oracle_id"))
+	printedNames := base.Join(goqu.T("mtgnissa_card_printing").As("p"), goqu.On(goqu.I("f.uuid").Eq(goqu.I("p.card_uuid")))).
+		Select(goqu.I("f.oracle_id"), goqu.L("NULL").As("flavor_uuid"), goqu.MIN(goqu.I("p.uuid")).As("printing_uuid")).
+		Where(goqu.L("? LIKE ? ESCAPE '='", goqu.I("p.printed_name"), pattern)).GroupBy(goqu.I("f.oracle_id"))
+	return groupSearchNameMatches(flavorNames.UnionAll(printedNames))
+}
+
+func searchCandidateNameVersions(condition model.SearchCondition, guard exp.Expression) (*goqu.SelectDataset, *goqu.SelectDataset) {
+	pattern := "%" + escapeLike(condition.Value) + "%"
+	base := mysqlDialect.From(goqu.T("mtgnissa_card").As("f")).
+		Where(goqu.I("f.oracle_id").Eq(goqu.I("candidate.oracle_id"))).Limit(1)
+	if guard != nil {
+		base = base.Where(guard)
+	}
+	flavor := base.Select(goqu.MIN(goqu.I("f.uuid"))).
+		Where(goqu.I("f.flavor_name").IsNotNull(), goqu.L("? LIKE ? ESCAPE '='", goqu.I("f.flavor_name"), pattern))
+	printing := base.Join(goqu.T("mtgnissa_card_printing").As("p"), goqu.On(goqu.I("f.uuid").Eq(goqu.I("p.card_uuid")))).
+		Select(goqu.MIN(goqu.I("p.uuid"))).Where(goqu.L("? LIKE ? ESCAPE '='", goqu.I("p.printed_name"), pattern))
+	return flavor, printing
+}
+
+func groupSearchNameMatches(matches *goqu.SelectDataset) *goqu.SelectDataset {
+	return mysqlDialect.From(matches.As("name_matches")).
+		Select(goqu.I("name_matches.oracle_id"), goqu.MIN(goqu.I("name_matches.flavor_uuid")).As("flavor_uuid"),
+			goqu.MIN(goqu.I("name_matches.printing_uuid")).As("printing_uuid")).
+		GroupBy(goqu.I("name_matches.oracle_id")).Prepared(true)
+}

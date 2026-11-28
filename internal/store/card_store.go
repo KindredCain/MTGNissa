@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -71,7 +70,7 @@ type languageRow struct {
 
 // Translation lookups are correlated by indexed card UUID. Do not join global
 // GROUP BY derived tables here: older MySQL versions materialize the full mapping.
-const cardSummaryColumns = `
+const cardFaceSummaryColumns = `
  c.scryfall_id AS source_id,
  c.face_index, NULLIF(c.oracle_id, '') AS oracle_id, c.name,
  COALESCE(NULLIF(c.face_name, ''), c.name) AS face_name,
@@ -79,7 +78,10 @@ const cardSummaryColumns = `
   (SELECT MIN(NULLIF(t.translated_name, '')) FROM card_oracle_translation_mapping m
    JOIN oracle_translation t ON t.face_oracle_id=m.face_oracle_id WHERE m.card_uuid=c.uuid),
   NULLIF(c.face_name, ''), c.name) AS display_name,
- c.cmc, c.mana_cost, c.colors_mask, c.layout, ly.face_category, c.rarity, c.collector_number, c.released_at,
+ c.cmc, c.mana_cost, c.colors_mask, c.layout, ly.face_category, c.rarity, c.collector_number, c.released_at
+`
+
+const cardSummaryColumns = cardFaceSummaryColumns + `,
  s.code AS set_code, s.name AS set_name,
  COALESCE((SELECT MIN(NULLIF(TRIM(st.name), '')) FROM set_translation st WHERE st.code=s.code), s.name) AS set_display_name,
  s.released_at AS set_released_at
@@ -121,15 +123,6 @@ const printingQuery = `SELECT ` + printingSummaryColumns + `,
  c.power, c.toughness, c.loyalty
 ` + printingFrom
 
-const versionQuery = `SELECT p.uuid AS printing_uuid, NULLIF(c.oracle_id,'') AS oracle_id,
- s.code AS set_code, s.name AS set_name,
- COALESCE((SELECT MIN(NULLIF(TRIM(st.name),'')) FROM set_translation st WHERE st.code=s.code),s.name) AS set_display_name,
- s.released_at AS set_released_at, c.collector_number, c.released_at,
- l.code AS language_code, l.sort_order AS language_order
- FROM mtgnissa_card_printing p JOIN mtgnissa_card c ON c.uuid=p.card_uuid
- JOIN mtgnissa_set s ON s.code=c.set_code JOIN scryfall_language l ON l.code=p.language_code
-`
-
 // NewCardStore creates a printing store backed by Card DB.
 func NewCardStore(db *sqlx.DB) *CardStore {
 	return &CardStore{db: db}
@@ -156,75 +149,6 @@ func (s *CardStore) printingRefs(ctx context.Context, ids []string) (map[string]
 		refs[strings.ToLower(row.PrintingUUID)] = row
 	}
 	return refs, nil
-}
-
-// List reads the complete lightweight list for one ordinary series and language.
-func (s *CardStore) List(ctx context.Context, code, language, query string) (model.CardList, error) {
-	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return model.CardList{}, err
-	}
-	defer tx.Rollback()
-	var set setRow
-	err = tx.GetContext(ctx, &set, `SELECT s.code, s.name, s.set_type, s.released_at,
- COALESCE((SELECT MIN(NULLIF(TRIM(st.name),'')) FROM set_translation st WHERE st.code=s.code),s.name) AS display_name
- FROM mtgnissa_set s WHERE s.code=?`, code)
-	if errors.Is(err, sql.ErrNoRows) {
-		return model.CardList{}, apperror.New(apperror.CodeSetNotFound, "set not found")
-	}
-	if err != nil {
-		return model.CardList{}, err
-	}
-	if set.Kind == "token" {
-		return model.CardList{}, apperror.WithDetails(apperror.CodeValidationFailed, "use the tokens endpoint for token sets", []apperror.Detail{{Field: "set_code", Reason: "must_be_a_normal_set"}})
-	}
-	var lang languageRow
-	if err := tx.GetContext(ctx, &lang, "SELECT code, sort_order FROM scryfall_language WHERE code=?", language); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return model.CardList{}, apperror.WithDetails(apperror.CodeValidationFailed, "unknown language", []apperror.Detail{{Field: "language", Reason: "unknown_language"}})
-		}
-		return model.CardList{}, err
-	}
-	var rows []faceRow
-	if err := tx.SelectContext(ctx, &rows, summaryQuery+` WHERE s.code=? AND l.code=?`, set.Code, lang.Code); err != nil {
-		return model.CardList{}, err
-	}
-	// Match any translated face, but return only groups with a main-face language entry.
-	matched := make(map[string]bool)
-	if query != "" {
-		var ids []string
-		pattern := strings.NewReplacer("=", "==", "%", "=%", "_", "=_").Replace(query)
-		if err := tx.SelectContext(ctx, &ids, `SELECT DISTINCT c.scryfall_id FROM mtgnissa_card_printing p JOIN mtgnissa_card c ON c.uuid=p.card_uuid
- WHERE c.set_code=? AND p.language_code=? AND p.printed_name LIKE ? ESCAPE '='`, set.Code, lang.Code, "%"+pattern+"%"); err != nil {
-			return model.CardList{}, err
-		}
-		for _, id := range ids {
-			matched[id] = true
-		}
-	}
-	items := make([]model.CardSummary, 0)
-	for _, group := range groupFaces(rows) {
-		if query == "" || matched[group[0].SourceID] {
-			card, _ := summarize(group)
-			items = append(items, card)
-		}
-	}
-	sortSummaries(items)
-	if err := tx.Commit(); err != nil {
-		return model.CardList{}, err
-	}
-	return model.CardList{Set: model.SetRef{Code: set.Code, Name: set.Name, DisplayName: set.DisplayName, ReleasedAt: set.ReleasedAt}, Language: model.Language{Code: lang.Code, SortOrder: lang.SortOrder}, Items: items}, nil
-}
-
-func readPrinting(ctx context.Context, tx *sqlx.Tx, id string) ([]faceRow, error) {
-	var rows []faceRow
-	if err := tx.SelectContext(ctx, &rows, printingQuery+" WHERE p.uuid=?", id); err != nil {
-		return nil, err
-	}
-	if len(rows) == 0 {
-		return nil, apperror.New(apperror.CodeCardNotFound, "card printing not found or not a main-face entry")
-	}
-	return rows, nil
 }
 
 // Summary reads one main-face language printing's display and personal-reference metadata.

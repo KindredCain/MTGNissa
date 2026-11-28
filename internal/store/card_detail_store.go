@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"time"
 
+	"github.com/jmoiron/sqlx"
+
 	"mtgnissa/internal/apperror"
 	"mtgnissa/internal/model"
 )
@@ -15,6 +17,15 @@ type oracleContextRow struct {
 	ID          string     `db:"entry_id"`
 	Text        string     `db:"text"`
 }
+
+const versionQuery = `SELECT p.uuid AS printing_uuid, NULLIF(c.oracle_id,'') AS oracle_id,
+ s.code AS set_code, s.name AS set_name,
+ COALESCE((SELECT MIN(NULLIF(TRIM(st.name),'')) FROM set_translation st WHERE st.code=s.code),s.name) AS set_display_name,
+ s.released_at AS set_released_at, c.collector_number, c.released_at,
+ l.code AS language_code, l.sort_order AS language_order
+ FROM mtgnissa_card_printing p JOIN mtgnissa_card c ON c.uuid=p.card_uuid
+ JOIN mtgnissa_set s ON s.code=c.set_code JOIN scryfall_language l ON l.code=p.language_code
+`
 
 const previewQuery = `SELECT c.face_index,
  COALESCE(NULLIF(c.face_name,''),c.name) AS face_name,
@@ -33,6 +44,17 @@ const previewQuery = `SELECT c.face_index,
  JOIN mtgnissa_card c ON c.scryfall_id=main.scryfall_id
  LEFT JOIN card_translation ct ON ct.card_id=c.uuid
  WHERE p.uuid=? ORDER BY c.face_index,c.uuid`
+
+func readPrinting(ctx context.Context, tx *sqlx.Tx, id string) ([]faceRow, error) {
+	var rows []faceRow
+	if err := tx.SelectContext(ctx, &rows, printingQuery+" WHERE p.uuid=?", id); err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, apperror.New(apperror.CodeCardNotFound, "card printing not found or not a main-face entry")
+	}
+	return rows, nil
+}
 
 // Preview reads one printing's face text without versions, rulings, or personal data.
 func (s *CardStore) Preview(ctx context.Context, id string) ([]model.CardPreviewFace, error) {

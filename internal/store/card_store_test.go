@@ -648,3 +648,70 @@ func TestSearchCandidatesRejectInvalidExpressions(t *testing.T) {
 		}
 	}
 }
+
+func TestSetListScopeKeepsAllMatchesInOneQuery(t *testing.T) {
+	for _, base := range []struct {
+		query string
+		args  []any
+	}{
+		{setPrintingsQuery, []any{"PLST", "en"}},
+		{setFacesQuery, []any{"PLST"}},
+	} {
+		query, args, err := setListQuery(base.query, base.args, nil)
+		if err != nil || query != base.query || !reflect.DeepEqual(args, base.args) {
+			t.Fatalf("whole set scope: query=%s args=%v error=%v", query, args, err)
+		}
+		sources := make([]string, 600)
+		for i := range sources {
+			sources[i] = "matched-source"
+		}
+		query, args, err = setListQuery(base.query, base.args, sources)
+		if err != nil || len(args) != len(base.args)+len(sources) || strings.Count(query, "?") != len(args) || !strings.Contains(query, " AND c.scryfall_id IN (") {
+			t.Fatalf("matched scope: query=%s args=%d error=%v", query, len(args), err)
+		}
+		if strings.Contains(query, "matched-source") {
+			t.Fatal("source identities were interpolated")
+		}
+	}
+}
+
+func TestSetSummariesRetainMainIdentityCompleteFacesAndImageFallback(t *testing.T) {
+	source := "01234567-1234-1234-1234-123456789abc"
+	image := "abcdef01-1234-1234-1234-123456789abc"
+	set := setRow{Code: "TEST", Name: "Set", DisplayName: "Translated Set"}
+	language := languageRow{Code: "ja", SortOrder: 3}
+	front := faceRow{SourceID: source, Index: 0, Name: "Spell // Land", FaceName: "Spell", DisplayName: "Translated Spell", Layout: "modal_dfc", FaceCategory: "double_sided", Number: "2", CMC: 3, Colors: 2}
+	back := front
+	back.Index, back.FaceName, back.DisplayName, back.CMC, back.Colors = 1, "Land", "Translated Land", 0, 0
+	faces := []setFaceRow{
+		{faceRow: back, FaceUUID: "back"},
+		{faceRow: faceRow{SourceID: "orphan", Index: 1}, FaceUUID: "orphan-back"},
+		{faceRow: front, FaceUUID: "front"},
+	}
+	for _, test := range []struct {
+		name        string
+		mainImage   *string
+		imageSource string
+		printings   []setPrintingRow
+	}{
+		{"missing secondary", &image, image, nil},
+		{"main null image", nil, source, []setPrintingRow{{UUID: "ja-back", FaceUUID: "back", ImageID: &image}}},
+		{"main empty image", new(string), source, []setPrintingRow{{UUID: "ja-back", FaceUUID: "back", ImageID: &image}}},
+		{"language image", &image, image, []setPrintingRow{{UUID: "ja-back", FaceUUID: "back", ImageID: &image}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			printings := append([]setPrintingRow{{UUID: "ja-front", FaceUUID: "front", ImageID: test.mainImage}, {UUID: "orphan-print", FaceUUID: "orphan-back"}}, test.printings...)
+			items := setSummaries(faces, printings, set, language)
+			if len(items) != 1 {
+				t.Fatalf("main-face entry requirement changed: %+v", items)
+			}
+			card := items[0]
+			if card.PrintingUUID != "ja-front" || card.CMC != 3 || !reflect.DeepEqual(card.Colors, []string{"U"}) || card.DisplayName != "Translated Spell // Translated Land" || card.Set.DisplayName != set.DisplayName || card.Language.Code != "ja" || card.Language.SortOrder != 3 || !reflect.DeepEqual(card.Images.FrontURL, picture(test.imageSource, "front")) || !reflect.DeepEqual(card.Images.BackURL, picture(test.imageSource, "back")) {
+				t.Fatalf("summary or image fallback changed: %+v", card)
+			}
+		})
+	}
+	if items := setSummaries(faces, nil, set, language); len(items) != 0 {
+		t.Fatalf("unexpected language entries: %+v", items)
+	}
+}
