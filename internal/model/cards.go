@@ -74,6 +74,12 @@ type CardPreviewFace struct {
 	DisplayOracleText *string
 }
 
+// CardImagePreview contains the image sources and face text for a printing tooltip.
+type CardImagePreview struct {
+	Images CardImages
+	Faces  []CardPreviewFace
+}
+
 // CardList is the complete lightweight result for one ordinary series and language.
 type CardList struct {
 	Set      SetRef

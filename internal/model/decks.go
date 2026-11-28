@@ -198,8 +198,10 @@ type DeckSearchParams struct {
 
 // DeckCandidate is a lightweight display printing for one logical card search hit.
 type DeckCandidate struct {
-	Card  CardSummary
-	Faces []CardFace
+	PrintingUUID string
+	OracleID     string
+	Name         string
+	DisplayName  string
 }
 
 // DeckCandidatePage contains Oracle-deduplicated search results.

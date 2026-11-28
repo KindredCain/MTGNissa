@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { mock_api } from "./mock-api";
-import { context, uuid } from "../src/test/fixtures";
+import { card, context, uuid } from "../src/test/fixtures";
 import { context_card, with_summary } from "../src/decks/model";
 
 for (const operation of ["quantity", "add", "move"] as const) {
@@ -246,6 +246,18 @@ test("candidate preview defers personal version selection until first add", asyn
   const selected = context(2);
   const candidate_id = uuid(99);
   const requested: string[][] = [];
+  const preview_requests: string[] = [];
+  await page.route("**/api/v1/decks/1/cards/*/preview?**", (route) => {
+    preview_requests.push(new URL(route.request().url()).pathname);
+    return route.fulfill({
+      json: {
+        status: 200,
+        data: { images: selected.card.images, faces: selected.faces },
+        error: null,
+        request_id: "test",
+      },
+    });
+  });
   await page.route("**/api/v1/decks/1/cards/search?**", (route) =>
     route.fulfill({
       json: {
@@ -253,12 +265,9 @@ test("candidate preview defers personal version selection until first add", asyn
         data: {
           items: [
             {
-              card: {
-                ...selected.card,
-                printing_uuid: candidate_id,
-                display_name: "搜索候选版本",
-              },
-              faces: selected.faces,
+              printing_uuid: candidate_id,
+              oracle_id: selected.oracle_id,
+              display_name: "搜索候选版本",
             },
           ],
           total: 1,
@@ -290,6 +299,47 @@ test("candidate preview defers personal version selection until first add", asyn
     modal.getByRole("button", { name: "搜索候选版本", exact: true }),
   ).toBeVisible();
   expect(requested).toEqual([]);
+  const candidate = modal.getByRole("button", {
+    name: "搜索候选版本",
+    exact: true,
+  });
+  const tooltip = modal.getByRole("tooltip");
+  expect(preview_requests).toEqual([]);
+  await candidate.hover();
+  await modal.getByRole("button", { name: "搜索", exact: true }).hover();
+  await page.waitForTimeout(350);
+  expect(preview_requests).toEqual([]);
+  await candidate.hover();
+  await expect(tooltip.getByLabel("卡牌说明")).toContainText(
+    selected.faces[0].display_name,
+  );
+  expect(preview_requests).toEqual([
+    `/api/v1/decks/1/cards/${candidate_id}/preview`,
+  ]);
+  await tooltip.getByLabel("卡牌说明").hover();
+  await expect(tooltip).toBeVisible();
+  await modal.getByRole("button", { name: "搜索", exact: true }).hover();
+  await expect(tooltip).toHaveCount(0);
+  await candidate.hover();
+  await expect(tooltip).toBeVisible();
+  expect(preview_requests).toHaveLength(1);
+  await candidate.press("Escape");
+  await expect(tooltip).toHaveCount(0);
+  await modal.getByRole("button", { name: "搜索", exact: true }).click();
+  await candidate.hover();
+  await expect(tooltip.getByLabel("卡牌说明")).toContainText(
+    selected.faces[0].display_name,
+  );
+  expect(preview_requests).toHaveLength(2);
+  await modal.getByRole("button", { name: "×", exact: true }).click();
+  await page.getByRole("button", { name: "增加卡牌", exact: true }).click();
+  await modal.getByRole("button", { name: "搜索", exact: true }).click();
+  await candidate.hover();
+  await expect(tooltip.getByLabel("卡牌说明")).toContainText(
+    selected.faces[0].display_name,
+  );
+  expect(preview_requests).toHaveLength(3);
+  expect(requested).toEqual([]);
   const add = modal.getByRole("button", { name: "加入", exact: true });
   await add.click();
   await expect(add).toBeEnabled();
@@ -301,6 +351,106 @@ test("candidate preview defers personal version selection until first add", asyn
   await expect(
     page.getByRole("button", { name: "测试卡牌 2，2 张", exact: true }),
   ).toBeVisible();
+});
+
+test("candidate preview ignores replies from a previous search", async ({
+  page,
+}) => {
+  await mock_api(page);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let requests = 0;
+  await page.route("**/api/v1/decks/1/cards/*/preview?**", async (route) => {
+    const number = ++requests;
+    if (number === 1) await pending;
+    await route.fulfill({
+      json: {
+        status: 200,
+        data: {
+          images: card(2).images,
+          faces: [
+            {
+              ...context(2).faces[0],
+              display_name: number === 1 ? "过期说明" : "当前说明",
+            },
+          ],
+        },
+        error: null,
+        request_id: "test",
+      },
+    });
+  });
+  await page.goto("/decks/1/edit");
+  await page.getByRole("button", { name: "增加卡牌", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: "增加卡牌", exact: true });
+  const search = modal.getByRole("button", { name: "搜索", exact: true });
+  await search.click();
+  const candidate = modal.getByRole("button", {
+    name: "测试卡牌 2",
+    exact: true,
+  });
+  await candidate.hover();
+  await expect.poll(() => requests).toBe(1);
+  await search.click();
+  await candidate.hover();
+  await expect(modal.getByRole("tooltip")).toContainText("当前说明");
+  release();
+  await expect(modal.getByRole("tooltip")).not.toContainText("过期说明");
+  await search.hover();
+  await expect(modal.getByRole("tooltip")).toHaveCount(0);
+  await candidate.hover();
+  await expect(modal.getByRole("tooltip")).toContainText("当前说明");
+  expect(requests).toBe(2);
+});
+
+test("candidate preview retries after a failed request", async ({ page }) => {
+  await mock_api(page);
+  let requests = 0;
+  await page.route("**/api/v1/decks/1/cards/*/preview?**", (route) => {
+    requests++;
+    return route.fulfill(
+      requests === 1
+        ? {
+            status: 503,
+            json: {
+              status: 503,
+              data: null,
+              error: { code: "dependency_unavailable", message: "failed" },
+              request_id: "test",
+            },
+          }
+        : {
+            json: {
+              status: 200,
+              data: { images: card(2).images, faces: context(2).faces },
+              error: null,
+              request_id: "test",
+            },
+          },
+    );
+  });
+  await page.goto("/decks/1/edit");
+  await page.getByRole("button", { name: "增加卡牌", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: "增加卡牌", exact: true });
+  const search = modal.getByRole("button", { name: "搜索", exact: true });
+  await search.click();
+  const candidate = modal.getByRole("button", {
+    name: "测试卡牌 2",
+    exact: true,
+  });
+  await candidate.hover();
+  const error = page.getByRole("dialog", { name: "操作失败", exact: true });
+  await expect(error).toBeVisible();
+  await error.getByRole("button", { name: "关闭", exact: true }).click();
+  await search.hover();
+  await expect(modal.getByRole("tooltip")).toHaveCount(0);
+  await candidate.hover();
+  await expect(modal.getByRole("tooltip").getByLabel("卡牌说明")).toContainText(
+    context(2).faces[0].display_name,
+  );
+  expect(requests).toBe(2);
 });
 
 test("invalid add quantities use the shared error dialog without adding cards", async ({

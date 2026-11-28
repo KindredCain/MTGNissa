@@ -1095,7 +1095,13 @@ test("add-card previews read the front face from the new candidate contract", as
       json: {
         status: 200,
         data: {
-          items: [{ card: candidate.card, faces: data.faces }],
+          items: [
+            {
+              printing_uuid: candidate.card.printing_uuid,
+              oracle_id: candidate.oracle_id,
+              display_name: candidate.card.display_name,
+            },
+          ],
           total: 1,
           next_cursor: null,
         },
@@ -1140,7 +1146,13 @@ for (const kind of ["detail", "edit", "add"] as const) {
           json: {
             status: 200,
             data: {
-              items: [{ card: candidate.card, faces: candidate.faces }],
+              items: [
+                {
+                  printing_uuid: candidate.card.printing_uuid,
+                  oracle_id: candidate.oracle_id,
+                  display_name: candidate.card.display_name,
+                },
+              ],
               total: 1,
               next_cursor: null,
             },

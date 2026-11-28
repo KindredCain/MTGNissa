@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -133,6 +134,11 @@ func TestCardPreviewDTOContainsOnlyFaceText(t *testing.T) {
 	}
 	if newCardPreview(nil).Faces == nil {
 		t.Fatal("empty preview faces must be an array")
+	}
+	image := "https://example.com/front.jpg"
+	preview := newCardImagePreview(model.CardImagePreview{Images: model.CardImages{FrontURL: &image}, Faces: faces})
+	if preview.Images.FrontURL == nil || *preview.Images.FrontURL != image || preview.Images.BackURL != nil || preview.Images.HasDistinctBack || !reflect.DeepEqual(preview.Faces, newCardPreview(faces).Faces) {
+		t.Fatalf("image preview changed image or face text: %+v", preview)
 	}
 }
 

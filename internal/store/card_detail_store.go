@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -65,6 +66,33 @@ func (s *CardStore) Preview(ctx context.Context, id string) ([]model.CardPreview
 	if len(rows) == 0 {
 		return nil, apperror.New(apperror.CodeCardNotFound, "card printing not found or not a main-face entry")
 	}
+	return previewFaces(rows), nil
+}
+
+// ImagePreview reads only image sources and tooltip text for a main-face printing.
+func (s *CardStore) ImagePreview(ctx context.Context, id string, baseImage bool) (model.CardImagePreview, error) {
+	query := strings.Replace(previewQuery, "SELECT c.face_index,", `SELECT main.scryfall_id AS source_id,main.layout,ly.face_category,
+ COALESCE(NULLIF(p.scryfall_id,''),main.scryfall_id) AS image_id,c.face_index,`, 1)
+	query = strings.Replace(query, " LEFT JOIN card_translation", " JOIN scryfall_layout ly ON ly.code=main.layout\n LEFT JOIN card_translation", 1)
+	var rows []faceRow
+	if err := s.db.SelectContext(ctx, &rows, query, id); err != nil {
+		return model.CardImagePreview{}, err
+	}
+	if len(rows) == 0 {
+		return model.CardImagePreview{}, apperror.New(apperror.CodeCardNotFound, "card printing not found or not a main-face entry")
+	}
+	main := rows[0]
+	if baseImage {
+		main.ImageID = main.SourceID
+	}
+	images := model.CardImages{FrontURL: picture(main.ImageID, "front")}
+	if distinctBack(main) {
+		images.BackURL = picture(main.ImageID, "back")
+	}
+	return model.CardImagePreview{Images: images, Faces: previewFaces(rows)}, nil
+}
+
+func previewFaces(rows []faceRow) []model.CardPreviewFace {
 	faces := make([]model.CardPreviewFace, 0, len(rows))
 	for _, row := range rows {
 		faces = append(faces, model.CardPreviewFace{
@@ -73,7 +101,7 @@ func (s *CardStore) Preview(ctx context.Context, id string) ([]model.CardPreview
 			OracleText: row.Text, DisplayOracleText: row.DisplayText,
 		})
 	}
-	return faces, nil
+	return faces
 }
 
 // Detail reads printing attributes, versions, and Oracle entries in one Card DB snapshot.

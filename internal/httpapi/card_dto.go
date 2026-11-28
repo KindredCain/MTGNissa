@@ -81,6 +81,11 @@ type cardPreviewResponse struct {
 	Faces []cardPreviewFaceResponse `json:"faces"`
 }
 
+type cardImagePreviewResponse struct {
+	Images cardImagesResponse `json:"images"`
+	cardPreviewResponse
+}
+
 type quantityResponse struct {
 	Normal uint64 `json:"normal_quantity"`
 	Foil   uint64 `json:"foil_quantity"`
@@ -188,6 +193,13 @@ func newCardPreview(faces []model.CardPreviewFace) cardPreviewResponse {
 		})
 	}
 	return r
+}
+
+func newCardImagePreview(preview model.CardImagePreview) cardImagePreviewResponse {
+	return cardImagePreviewResponse{
+		Images:              cardImagesResponse{FrontURL: preview.Images.FrontURL, BackURL: preview.Images.BackURL, HasDistinctBack: preview.Images.BackURL != nil},
+		cardPreviewResponse: newCardPreview(preview.Faces),
+	}
 }
 
 func cardDate(value *time.Time) *string {

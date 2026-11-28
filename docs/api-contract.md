@@ -255,6 +255,7 @@ rarity: common | uncommon | rare | mythic | special | bonus
 | `POST` | `/api/v1/decks/{deck_id}/copies` | 复制卡组 |
 | `POST` | `/api/v1/decks/{deck_id}/parse_code` | 在卡组编辑页解析代码但不入库 |
 | `GET` | `/api/v1/decks/{deck_id}/cards/search` | 搜索可加入当前卡组的卡牌 |
+| `GET` | `/api/v1/decks/{deck_id}/cards/{printing_uuid}/preview` | 添加卡牌候选的卡图及说明 |
 | `GET` | `/api/v1/decks/{deck_id}/cards/name_suggestions` | 增加卡牌名称前缀联想，最多 5 个名称 |
 | `POST` | `/api/v1/decks/{deck_id}/card_contexts` | 按需批量取得未保存编辑态所需的卡牌上下文 |
 | `GET` | `/api/v1/operation_logs/summary` | 操作日志每日类型汇总 |
@@ -1027,9 +1028,13 @@ counted_total
 
 正式搜索只在点击“搜索”按钮或点击名称联想项时主动触发；输入变化本身只可能请求 8.10 的 `q%` 联想，不自动请求本接口。按钮不受联想最小长度限制；重复提交同一查询期间锁定按钮。关键字变化后尚未提交时继续保留上次正式结果，新查询成功后替换结果、更新计数并重置结果视口。
 
-响应使用通用游标结构，`total` 是名称条件下按 `oracle_id` 去重后的完整数量；每项为 `DeckCardCandidateDTO`，固定包含 `card: CardSummaryDTO` 和 `faces: CardFaceDTO[]`。`faces` 与卡牌详情使用同一结构，按 `face_index` 返回所选印刷的全部牌面，包含各牌面的文字及图片；单面牌返回一项。候选展示沿用全局搜索规则，保留名称命中的版本和语言，返回主牌面 `printing_uuid`；空关键字沿用全局无名称条件的代表版本规则。卡组的个人展示版本在首次加入时由上下文接口选择。按候选主牌面英文名不区分大小写 A–Z、`oracle_id ASC` 排序并生成绑定关键字和 `exact` 模式的游标；前端使用 `oracle_id` 判断主牌中是否已存在该卡。空 Oracle 卡不返回，也不得通过上下文、导入或保存绕过限制。
+响应使用通用游标结构，`total` 是名称条件下按 `oracle_id` 去重后的完整数量；每项为 `DeckCardCandidateDTO`，仅包含必填的 `oracle_id: UUID`、`printing_uuid: UUID` 和 `display_name: string`。候选展示沿用全局搜索规则，保留名称命中的版本和语言，返回主牌面 `printing_uuid`；空关键字沿用全局无名称条件的代表版本规则。卡组的个人展示版本在首次加入时由上下文接口选择。按候选主牌面英文名不区分大小写 A–Z、`oracle_id ASC` 排序并生成绑定关键字和 `exact` 模式的游标；前端使用 `oracle_id` 判断主牌中是否已存在该卡。空 Oracle 卡不返回，也不得通过上下文、导入或保存绕过限制。
 
-候选搜索保持轻量，不返回拥有量、其他卡组占用或完整统计属性。用户首次点击某个尚无编辑上下文的候选项“加入”时，前端先以该项 `card.oracle_id` 调用下述批量上下文接口；成功后把牌加入本地编辑态，失败时不加入并打开统一错误弹窗。已经缓存上下文的逻辑卡再次加入时不重复请求。
+候选仅查询身份和列表名称。气泡触发后按 `printing_uuid` 请求 8.8.1 的卡图及说明；缓存限于当前弹窗和本次正式搜索，提交搜索（包括相同搜索和联想点击）或关闭弹窗时清空，续页保留，失败请求可重试。用户首次点击某个尚无编辑上下文的候选项“加入”时，前端先以该项 `oracle_id` 调用下述批量上下文接口；成功后把牌加入本地编辑态，失败时不加入并打开统一错误弹窗。已经缓存上下文的逻辑卡再次加入时不重复请求。
+
+### 8.8.1 `GET /api/v1/decks/{deck_id}/cards/{printing_uuid}/preview`
+
+按主牌面语言印刷 UUID 读取卡图及说明，返回 `images: CardImageDTO` 和 `faces: CardPreviewFaceDTO[]`。牌面内容及顺序同 5.3.1；图片沿用语言印刷缺图回退规则。可选布尔查询参数 `base_image` 默认为 `false`，空关键字增牌候选传 `true` 以保留基础印刷卡图。卡组不存在返回 `404 deck_not_found`；无效或不存在的印刷入口返回 `404 card_not_found`。此接口不读取个人状态、其他版本、标签或释疑。
 
 ### 8.9 `POST /api/v1/decks/{deck_id}/card_contexts`
 

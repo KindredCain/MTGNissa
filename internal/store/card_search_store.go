@@ -375,7 +375,7 @@ func (s *CardStore) DeckSearch(ctx context.Context, query string, exact bool, po
 	}
 	total := int64(len(rows))
 	rows, more := pageMatchedRepresentatives(rows, position, pageSize)
-	items, err := readDeckSearchCandidates(ctx, tx, rows, query != "")
+	items, err := readDeckSearchCandidates(ctx, tx, rows)
 	if err != nil {
 		return nil, 0, false, err
 	}
@@ -404,18 +404,20 @@ func deckSearchRepresentatives(query string, exact bool) *goqu.SelectDataset {
 	return searchMatchedRepresentatives(matches)
 }
 
-func readDeckSearchCandidates(ctx context.Context, tx *sqlx.Tx, representatives []searchRepresentativeRow, matched bool) ([]model.DeckCandidate, error) {
+func readDeckSearchCandidates(ctx context.Context, tx *sqlx.Tx, representatives []searchRepresentativeRow) ([]model.DeckCandidate, error) {
 	entries, err := readSearchEntries(ctx, tx, representatives)
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(representatives))
+	sources := make([]string, 0, len(representatives))
 	for _, row := range representatives {
-		ids = append(ids, entries[*row.MainUUID].PrintingUUID)
+		sources = append(sources, row.SourceID)
 	}
-	candidates := make(map[string]model.DeckCandidate, len(ids))
-	for start := 0; start < len(ids); start += 500 {
-		statement, args, err := sqlx.In(printingQuery+" WHERE p.uuid IN (?)", ids[start:min(start+500, len(ids))])
+	names := make(map[string]string, len(sources))
+	for start := 0; start < len(sources); start += 500 {
+		statement, args, err := sqlx.In(`SELECT `+cardFaceNameColumns+`
+ FROM mtgnissa_card c LEFT JOIN card_translation ct ON ct.card_id=c.uuid
+ WHERE c.scryfall_id IN (?)`, sources[start:min(start+500, len(sources))])
 		if err != nil {
 			return nil, err
 		}
@@ -423,23 +425,24 @@ func readDeckSearchCandidates(ctx context.Context, tx *sqlx.Tx, representatives 
 		if err := tx.SelectContext(ctx, &rows, statement, args...); err != nil {
 			return nil, err
 		}
-		if !matched {
-			for i := range rows {
-				rows[i].ImageID = rows[i].SourceID
-			}
-		}
 		for _, group := range groupFaces(rows) {
-			card, faces := summarize(group)
-			candidates[card.PrintingUUID] = model.DeckCandidate{Card: card, Faces: faces}
+			sort.Slice(group, func(i, j int) bool {
+				return group[i].Index < group[j].Index
+			})
+			parts := make([]string, 0, len(group))
+			for _, face := range group {
+				parts = append(parts, face.DisplayName)
+			}
+			names[group[0].SourceID] = strings.Join(parts, " // ")
 		}
 	}
 	result := make([]model.DeckCandidate, 0, len(representatives))
-	for i, row := range representatives {
-		candidate, ok := candidates[ids[i]]
-		if !ok || candidate.Card.OracleID == nil || *candidate.Card.OracleID != row.OracleID {
+	for _, row := range representatives {
+		name, ok := names[row.SourceID]
+		if !ok {
 			return nil, fmt.Errorf("deck search candidate identity is unavailable")
 		}
-		result = append(result, candidate)
+		result = append(result, model.DeckCandidate{PrintingUUID: entries[*row.MainUUID].PrintingUUID, OracleID: row.OracleID, Name: row.Name, DisplayName: name})
 	}
 	return result, nil
 }

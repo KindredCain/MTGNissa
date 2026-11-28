@@ -283,7 +283,16 @@ func contextReferenceError(err error, oracles []string) error {
 	return safeError(err)
 }
 
-// SearchCards returns matched printing previews without selecting personal deck versions.
+// CandidatePreview reads one candidate printing's images and text for an existing deck.
+func (s *Service) CandidatePreview(ctx context.Context, id uint64, printing string, baseImage bool) (model.CardImagePreview, error) {
+	if _, err := s.identity(ctx, id); err != nil {
+		return model.CardImagePreview{}, safeError(err)
+	}
+	preview, err := s.cards.ImagePreview(ctx, printing, baseImage)
+	return preview, safeError(err)
+}
+
+// SearchCards returns matched candidate identities and names before personal version selection.
 func (s *Service) SearchCards(ctx context.Context, id uint64, params model.DeckSearchParams) (model.DeckCandidatePage, error) {
 	if _, err := s.identity(ctx, id); err != nil {
 		return model.DeckCandidatePage{}, safeError(err)
@@ -308,8 +317,8 @@ func (s *Service) SearchCards(ctx context.Context, id uint64, params model.DeckS
 	}
 	page := model.DeckCandidatePage{Items: items, Total: total}
 	if more {
-		last := items[len(items)-1].Card
-		cursor, err := encodeCursor("deck_cards", fingerprint, cursorPosition{Name: strings.ToLower(last.Name), OracleID: *last.OracleID})
+		last := items[len(items)-1]
+		cursor, err := encodeCursor("deck_cards", fingerprint, cursorPosition{Name: strings.ToLower(last.Name), OracleID: last.OracleID})
 		if err != nil {
 			return model.DeckCandidatePage{}, safeError(err)
 		}

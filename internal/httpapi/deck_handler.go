@@ -28,8 +28,39 @@ type deckService interface {
 	Delete(context.Context, uint64) error
 	ParseCode(context.Context, uint64, string) (model.ParsedDeck, error)
 	SearchCards(context.Context, uint64, model.DeckSearchParams) (model.DeckCandidatePage, error)
+	CandidatePreview(context.Context, uint64, string, bool) (model.CardImagePreview, error)
 	NameSuggestions(context.Context, uint64, string) ([]string, error)
 	CardContexts(context.Context, uint64, []string) ([]model.DeckEditCardContext, error)
+}
+
+func getDeckCandidatePreview(service deckService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		deck, err := deckID(c.Param("deck_id"))
+		if err != nil {
+			httpresponse.WriteAppError(c, err)
+			return
+		}
+		id, err := printingID(c.Param("printing_uuid"))
+		if err != nil {
+			httpresponse.WriteAppError(c, err)
+			return
+		}
+		values := c.Request.URL.Query()["base_image"]
+		if len(values) > 1 {
+			httpresponse.WriteAppError(c, apperror.New(apperror.CodeInvalidRequest, "base_image must not be repeated"))
+			return
+		}
+		if len(values) == 1 && values[0] != "true" && values[0] != "false" {
+			httpresponse.WriteAppError(c, validationError("base_image", "must_be_boolean"))
+			return
+		}
+		preview, err := service.CandidatePreview(c.Request.Context(), deck, id, len(values) == 1 && values[0] == "true")
+		if err != nil {
+			httpresponse.WriteAppError(c, err)
+			return
+		}
+		httpresponse.WriteJSON(c, http.StatusOK, newCardImagePreview(preview))
+	}
 }
 
 func deckID(value string) (uint64, error) {

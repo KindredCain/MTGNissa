@@ -3,10 +3,14 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
 
 	"mtgnissa/internal/model"
 )
@@ -144,7 +148,6 @@ func TestDeckResponsesKeepEveryFaceWithoutFirstFaceSummaries(t *testing.T) {
 	items := []any{
 		newDeckContext(context),
 		detail.Sections[0].Cards[0],
-		newDeckCandidates(model.DeckCandidatePage{Items: []model.DeckCandidate{{Faces: faces}}}).Items[0],
 	}
 	for _, item := range items {
 		raw, err := json.Marshal(item)
@@ -173,7 +176,15 @@ func TestDeckResponsesKeepEveryFaceWithoutFirstFaceSummaries(t *testing.T) {
 	}
 }
 
-func TestDeckRoutesRegisterTenEndpointsWithoutRequests(t *testing.T) {
+func TestDeckCandidatesContainOnlyListIdentityAndName(t *testing.T) {
+	page := newDeckCandidates(model.DeckCandidatePage{Items: []model.DeckCandidate{{PrintingUUID: "printing", OracleID: "oracle", Name: "Internal sorting name", DisplayName: "Display name"}}})
+	raw, err := json.Marshal(page.Items[0])
+	if err != nil || string(raw) != `{"printing_uuid":"printing","oracle_id":"oracle","display_name":"Display name"}` {
+		t.Fatalf("candidate response contains unexpected fields: %s error=%v", raw, err)
+	}
+}
+
+func TestDeckRoutesRegisterElevenEndpointsWithoutRequests(t *testing.T) {
 	router := New(Dependencies{})
 	count := 0
 	for _, route := range router.Routes() {
@@ -181,7 +192,29 @@ func TestDeckRoutesRegisterTenEndpointsWithoutRequests(t *testing.T) {
 			count++
 		}
 	}
-	if count != 10 {
+	if count != 11 {
 		t.Fatalf("registered %d deck endpoints", count)
+	}
+}
+
+func TestDeckCandidatePreviewRejectsInvalidRequestsBeforeReading(t *testing.T) {
+	router := gin.New()
+	router.GET("/api/v1/decks/:deck_id/cards/:printing_uuid/preview", rejectUnknownQueryParameters("base_image"), getDeckCandidatePreview(nil))
+	for _, test := range []struct {
+		path   string
+		status int
+	}{
+		{"/api/v1/decks/invalid/cards/00000000-0000-4000-8000-000000000001/preview", http.StatusNotFound},
+		{"/api/v1/decks/1/cards/invalid/preview", http.StatusNotFound},
+		{"/api/v1/decks/1/cards/00000000-0000-4000-8000-000000000001/preview?q=a", http.StatusBadRequest},
+		{"/api/v1/decks/1/cards/00000000-0000-4000-8000-000000000001/preview?base_image=true&base_image=false", http.StatusBadRequest},
+		{"/api/v1/decks/1/cards/00000000-0000-4000-8000-000000000001/preview?base_image=yes", http.StatusUnprocessableEntity},
+		{"/api/v1/cards/00000000-0000-4000-8000-000000000001/image_preview", http.StatusNotFound},
+	} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, test.path, nil))
+		if response.Code != test.status {
+			t.Fatalf("path=%s status=%d body=%s", test.path, response.Code, response.Body.String())
+		}
 	}
 }

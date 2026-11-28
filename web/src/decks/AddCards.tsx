@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import {
   keepPreviousData,
@@ -18,9 +18,10 @@ import { LoadMore } from "../ui/controls";
 import { context_card } from "./model";
 import { get_contexts, type EditingSession } from "./contexts";
 import type { EditorStore } from "./store";
-import { PreviewBubble } from "./Board";
+import { CardImage } from "../cards/CardImage";
+import { CardFaceText } from "../cards/CardTextPreview";
 import styles from "./decks.module.css";
-import { useHoverPreview } from "../ui/preview";
+import { useHoverPreview, usePreviewBounds } from "../ui/preview";
 const quantity_schema = z.object({
   quantity: z.number().int().min(1).max(4294967295),
 });
@@ -62,10 +63,13 @@ export function AddCards({
   close: () => void;
 }) {
   const client = useQueryClient(),
+    preview_scope = useId(),
     search_gate = useRef(false),
     revision = useRef(0),
+    open_timer = useRef<ReturnType<typeof setTimeout> | null>(null),
     close_timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [searching, setSearching] = useState(false);
+  const [preview_revision, setPreviewRevision] = useState(0);
   const adding = useStore(session.tasks, (state) =>
     state.items.some((task) => task.kind === "add"),
   );
@@ -89,6 +93,40 @@ export function AddCards({
     item: DTO<"DeckCandidateResponse">;
     anchor: HTMLElement;
   }>();
+  useEffect(
+    () => () => {
+      if (open_timer.current !== null) clearTimeout(open_timer.current);
+      client.removeQueries({
+        queryKey: ["deck_candidate_preview", preview_scope],
+      });
+    },
+    [client, preview_scope],
+  );
+  function cancel_open() {
+    if (open_timer.current !== null) clearTimeout(open_timer.current);
+    open_timer.current = null;
+  }
+  function open_preview(
+    item: DTO<"DeckCandidateResponse">,
+    anchor: HTMLElement,
+  ) {
+    if (search_gate.current) return;
+    cancel_open();
+    keep_preview();
+    if (preview?.anchor === anchor) return;
+    open_timer.current = setTimeout(() => {
+      open_timer.current = null;
+      show_preview({ item, anchor });
+    }, 300);
+  }
+  function leave_preview() {
+    cancel_open();
+    hide_preview();
+  }
+  function dismiss_preview() {
+    cancel_open();
+    hide_bubble();
+  }
   const list = useInfiniteQuery({
     queryKey: [
       "deck_candidates",
@@ -140,6 +178,11 @@ export function AddCards({
     setSearching(true);
     setShow(false);
     const next = { q: q.trim(), exact, revision: ++revision.current };
+    dismiss_preview();
+    client.removeQueries({
+      queryKey: ["deck_candidate_preview", preview_scope],
+    });
+    setPreviewRevision(next.revision);
     try {
       await client.fetchInfiniteQuery(candidate_options(deck_id, next));
       setSubmitted(next);
@@ -229,18 +272,24 @@ export function AddCards({
         <button disabled={searching}>搜索</button>
         <span>找到 {list.data?.pages[0].total ?? 0} 张</span>
       </form>
-      <div className={styles.results} ref={setScrollRoot}>
+      <div
+        className={styles.results}
+        ref={setScrollRoot}
+        onKeyDownCapture={(event) => {
+          if (event.key === "Escape") dismiss_preview();
+        }}
+      >
         {list.data?.pages
           .flatMap((page) => page.items)
           .map((item) => (
             <Candidate
-              key={item.card.oracle_id ?? item.card.printing_uuid}
+              key={item.oracle_id ?? item.printing_uuid}
               item={item}
               deck_id={deck_id}
               session={session}
               editor={editor}
-              onPreview={(anchor) => show_preview({ item, anchor })}
-              onLeave={hide_preview}
+              onPreview={(anchor) => open_preview(item, anchor)}
+              onLeave={leave_preview}
             />
           ))}
         <LoadMore
@@ -256,15 +305,17 @@ export function AddCards({
       {preview &&
         modal_root &&
         createPortal(
-          <PreviewBubble
-            variant="image"
-            in_modal
+          <CandidatePreviewBubble
+            deck_id={deck_id}
+            key={`${preview_revision}:${preview.item.printing_uuid}`}
+            item={preview.item}
+            anchor={preview.anchor}
+            cache_scope={preview_scope}
+            revision={preview_revision}
+            base_image={!submitted?.q}
             onPointerEnter={keep_preview}
-            onPointerLeave={hide_bubble}
-            preview={{
-              card: candidate_preview(preview.item),
-              anchor: preview.anchor,
-            }}
+            onPointerLeave={leave_preview}
+            dismiss={dismiss_preview}
           />,
           modal_root,
         )}
@@ -288,7 +339,7 @@ function Candidate({
 }) {
   const client = useQueryClient(),
     gate = useRef(false);
-  const task_key = item.card.oracle_id ?? item.card.printing_uuid;
+  const task_key = item.oracle_id ?? item.printing_uuid;
   const pending = useStore(session.tasks, (state) =>
     state.items.some((task) => task.kind === "add" && task.key === task_key),
   );
@@ -299,7 +350,7 @@ function Candidate({
   const add = useMutation({
     mutationFn: (quantity: number) =>
       session.run_task("add", task_key, async () => {
-        const oracle_id = item.card.oracle_id;
+        const oracle_id = item.oracle_id;
         if (!oracle_id)
           throw new ApiError(
             "invalid_response",
@@ -348,10 +399,10 @@ function Candidate({
           onPreview(event.currentTarget);
         }}
       >
-        {item.card.display_name}
+        {item.display_name}
       </button>
       <input
-        aria-label={`${item.card.display_name}加入数量`}
+        aria-label={`${item.display_name}加入数量`}
         type="number"
         min={1}
         max={4294967295}
@@ -366,28 +417,119 @@ function Candidate({
   );
 }
 
-function candidate_preview(item: DTO<"DeckCandidateResponse">) {
-  return context_card(
-    {
-      printing_uuid: item.card.printing_uuid,
-      oracle_id: item.card.oracle_id ?? "",
-      card: item.card,
-      type_group: "other",
-      faces: item.faces,
-      owned_quantity: 0,
-      other_decks_quantity: 0,
-      other_decks_count: 0,
-      statistics: {
-        cmc: item.card.cmc,
-        mana_cost: item.card.mana_cost,
-        colors: item.card.colors,
-        produced_mana: [],
-        type_groups: [],
-        oracle_tags: [],
-        is_land: false,
-        can_be_commander: false,
-      },
-    },
-    1,
+function CandidatePreviewBubble({
+  deck_id,
+  item,
+  anchor,
+  cache_scope,
+  revision,
+  base_image,
+  onPointerEnter,
+  onPointerLeave,
+  dismiss,
+}: {
+  deck_id: string;
+  item: DTO<"DeckCandidateResponse">;
+  anchor: HTMLElement;
+  cache_scope: string;
+  revision: number;
+  base_image: boolean;
+  onPointerEnter: () => void;
+  onPointerLeave: () => void;
+  dismiss: () => void;
+}) {
+  const { rect, bounds, viewport } = usePreviewBounds(anchor);
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const [height, setHeight] = useState(340);
+  const query = useQuery({
+    queryKey: [
+      "deck_candidate_preview",
+      cache_scope,
+      revision,
+      item.printing_uuid,
+    ],
+    // Keep an in-flight request across tooltip mounts; search/modal cleanup
+    // removes its query so a late response cannot restore discarded data.
+    queryFn: () =>
+      api.get(
+        "/api/v1/decks/{deck_id}/cards/{printing_uuid}/preview",
+        { base_image },
+        {
+          path: { deck_id, printing_uuid: item.printing_uuid },
+        },
+      ),
+    enabled: !!rect,
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  useEffect(() => {
+    if (!element) return;
+    const observer = new ResizeObserver(() => setHeight(element.offsetHeight));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  if (!rect) return null;
+  const max_height = Math.min(480, bounds.bottom - bounds.top);
+  if (max_height < 48) return null;
+  const width = 440;
+  const left =
+    rect.right + 12 + width < bounds.right
+      ? rect.right + 12
+      : Math.max(bounds.left, rect.left - width - 12);
+  const top = Math.max(
+    bounds.top,
+    Math.min(rect.top, bounds.bottom - Math.min(height, max_height)),
+  );
+  return (
+    <div
+      ref={setElement}
+      role="tooltip"
+      data-deck-preview
+      className={styles.bubble}
+      style={
+        {
+          left: `calc(50% + ${left - viewport.left - viewport.width / 2}px)`,
+          top: `calc(50% + ${top - viewport.top - viewport.height / 2}px)`,
+          "--bubble-max-height": `${max_height}px`,
+        } as CSSProperties
+      }
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      onFocusCapture={onPointerEnter}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget))
+          onPointerLeave();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") dismiss();
+      }}
+    >
+      <CardImage
+        className={styles.deckImage}
+        images={
+          query.data?.images ?? {
+            front_url: null,
+            back_url: null,
+            has_distinct_back: false,
+          }
+        }
+        name={item.display_name}
+      />
+      <div className={styles.bubbleText} tabIndex={0} aria-label="卡牌说明">
+        {query.data ? (
+          <CardFaceText
+            faces={query.data.faces}
+            distinct_back={query.data.images.has_distinct_back}
+            fallback_name={item.display_name}
+          />
+        ) : query.isPending ? (
+          <p role="status">正在加载说明…</p>
+        ) : (
+          <p>说明加载失败</p>
+        )}
+      </div>
+    </div>
   );
 }

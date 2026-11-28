@@ -2691,6 +2691,98 @@
         "description": "Returns one concrete language-printing detail with all faces, backend-resolved image URLs, collection/wishlist state, rulings, exact tag query strings and version/deck-usage metadata. Missing references return 404 card_not_found. Face switching reuses this response and does not change the printing identity. Submit oracle_tags[].query unchanged to global search. Language options include all actual dictionary languages, not only the first 11, sorted by language sort_order then code. Other versions exclude the current Set/collector-number group, aggregate its language quantities, and are ordered by release date descending. Rulings retain publication-date descending order, Oracle tags retain tag_id order, and deck usage retains deck updated_at descending order.",
         "summary": "Read lightweight card face text"
       }
+    },
+    "/api/v1/decks/{deck_id}/cards/{printing_uuid}/preview": {
+      "get": {
+        "operationId": "get_deck_candidate_preview",
+        "parameters": [
+          {
+            "name": "deck_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,20}$",
+              "maxLength": 20
+            },
+            "description": "Decimal digits, 1-20 characters. The backend accepts leading zeros, parses uint64, and requires a value from 1 through 18446744073709551615. Zero, overflow, malformed and missing resources return 404 deck_not_found. Returned resource IDs use canonical decimal text without leading zeros; the frontend treats them as opaque strings."
+          },
+          {
+            "name": "printing_uuid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/RequestID"
+          },
+          {
+            "name": "base_image",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Use the base printing image for candidates from an empty search."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardImagePreviewResponseEnvelope"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Http422Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503Error"
+          },
+          "504": {
+            "$ref": "#/components/responses/Http504Error"
+          },
+          "default": {
+            "description": "Other HTTP errors use the same client-safe error envelope; status equals the HTTP response status. X-Request-ID is always returned. The backend is authoritative for validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestID"
+              }
+            }
+          }
+        },
+        "description": "Returns backend-resolved images and all face names, types and rules text for one main-face language printing. Missing image IDs fall back to base images. base_image=true preserves the base image used by candidates from an empty search. Invalid or missing printing entries return 404 card_not_found. The deck must exist; missing decks return 404 deck_not_found.",
+        "summary": "Read deck candidate images and tooltip text"
+      }
     }
   },
   "components": {
@@ -4573,21 +4665,22 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "card": {
-            "$ref": "#/components/schemas/CardSummaryResponse"
+          "printing_uuid": {
+            "type": "string",
+            "format": "uuid"
           },
-          "faces": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CardFaceResponse"
-            },
-            "minItems": 1,
-            "description": "All faces of the selected printing in face_index order, using the same schema as card detail. Single-face cards contain one entry."
+          "oracle_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "display_name": {
+            "type": "string"
           }
         },
         "required": [
-          "card",
-          "faces"
+          "printing_uuid",
+          "oracle_id",
+          "display_name"
         ]
       },
       "DeckCandidatePageResponse": {
@@ -6509,6 +6602,46 @@
               },
               "data": {
                 "$ref": "#/components/schemas/CardPreviewResponse"
+              },
+              "error": {
+                "type": "null"
+              }
+            }
+          }
+        ]
+      },
+      "CardImagePreviewResponse": {
+        "type": "object",
+        "properties": {
+          "faces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CardPreviewFaceResponse"
+            }
+          },
+          "images": {
+            "$ref": "#/components/schemas/CardImagesResponse"
+          }
+        },
+        "required": [
+          "faces",
+          "images"
+        ]
+      },
+      "CardImagePreviewResponseEnvelope": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Envelope"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "const": 200,
+                "type": "integer"
+              },
+              "data": {
+                "$ref": "#/components/schemas/CardImagePreviewResponse"
               },
               "error": {
                 "type": "null"

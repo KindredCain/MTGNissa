@@ -172,7 +172,10 @@ export async function mock_api(page: Page) {
         total: state.included ? 1 : 0,
         next_cursor: null,
       };
-    else if (endpoint.match(/^\/cards\/[^/]+\/preview$/)) {
+    else if (endpoint.match(/^\/decks\/[^/]+\/cards\/[^/]+\/preview$/)) {
+      const index = Number(endpoint.split("/")[4].split("-").at(-1));
+      data = { images: card(index).images, faces: context(index).faces };
+    } else if (endpoint.match(/^\/cards\/[^/]+\/preview$/)) {
       state.preview_requests++;
       const index = Number(endpoint.split("/")[2].split("-").at(-1));
       const {
@@ -296,8 +299,9 @@ export async function mock_api(page: Page) {
       data = {
         items: [
           {
-            card: card(2),
-            faces: context(2).faces,
+            printing_uuid: card(2).printing_uuid,
+            oracle_id: card(2).oracle_id,
+            display_name: card(2).display_name,
           },
         ],
         total: 1,

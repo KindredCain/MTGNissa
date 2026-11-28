@@ -433,6 +433,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/decks/{deck_id}/cards/{printing_uuid}/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read deck candidate images and tooltip text
+     * @description Returns backend-resolved images and all face names, types and rules text for one main-face language printing. Missing image IDs fall back to base images. base_image=true preserves the base image used by candidates from an empty search. Invalid or missing printing entries return 404 card_not_found. The deck must exist; missing decks return 404 deck_not_found.
+     */
+    get: operations["get_deck_candidate_preview"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -858,9 +878,11 @@ export interface components {
       next_cursor: string | null;
     };
     DeckCandidateResponse: {
-      card: components["schemas"]["CardSummaryResponse"];
-      /** @description All faces of the selected printing in face_index order, using the same schema as card detail. Single-face cards contain one entry. */
-      faces: components["schemas"]["CardFaceResponse"][];
+      /** Format: uuid */
+      printing_uuid: string;
+      /** Format: uuid */
+      oracle_id: string;
+      display_name: string;
     };
     DeckCandidatePageResponse: {
       items: components["schemas"]["DeckCandidateResponse"][];
@@ -1338,6 +1360,16 @@ export interface components {
       /** @constant */
       status?: 200;
       data?: components["schemas"]["CardPreviewResponse"];
+      error?: null;
+    };
+    CardImagePreviewResponse: {
+      faces: components["schemas"]["CardPreviewFaceResponse"][];
+      images: components["schemas"]["CardImagesResponse"];
+    };
+    CardImagePreviewResponseEnvelope: components["schemas"]["Envelope"] & {
+      /** @constant */
+      status?: 200;
+      data?: components["schemas"]["CardImagePreviewResponse"];
       error?: null;
     };
   };
@@ -2864,6 +2896,53 @@ export interface operations {
       };
       400: components["responses"]["Http400Error"];
       404: components["responses"]["Http404Error"];
+      500: components["responses"]["Http500Error"];
+      503: components["responses"]["Http503Error"];
+      504: components["responses"]["Http504Error"];
+      /** @description Other HTTP errors use the same client-safe error envelope; status equals the HTTP response status. X-Request-ID is always returned. The backend is authoritative for validation. */
+      default: {
+        headers: {
+          "X-Request-ID": components["headers"]["RequestID"];
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_deck_candidate_preview: {
+    parameters: {
+      query?: {
+        /** @description Use the base printing image for candidates from an empty search. */
+        base_image?: boolean;
+      };
+      header?: {
+        /** @description Optional caller request ID. The backend trims it, replaces an empty value or a value exceeding its 128-byte limit, and returns the final ID in the response header and envelope. */
+        "X-Request-ID"?: components["parameters"]["RequestID"];
+      };
+      path: {
+        /** @description Decimal digits, 1-20 characters. The backend accepts leading zeros, parses uint64, and requires a value from 1 through 18446744073709551615. Zero, overflow, malformed and missing resources return 404 deck_not_found. Returned resource IDs use canonical decimal text without leading zeros; the frontend treats them as opaque strings. */
+        deck_id: string;
+        printing_uuid: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Success */
+      200: {
+        headers: {
+          "X-Request-ID": components["headers"]["RequestID"];
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CardImagePreviewResponseEnvelope"];
+        };
+      };
+      400: components["responses"]["Http400Error"];
+      404: components["responses"]["Http404Error"];
+      422: components["responses"]["Http422Error"];
       500: components["responses"]["Http500Error"];
       503: components["responses"]["Http503Error"];
       504: components["responses"]["Http504Error"];
