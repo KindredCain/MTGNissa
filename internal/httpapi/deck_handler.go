@@ -242,18 +242,18 @@ func parseDeckSave(request deckSaveRequest) (model.DeckSave, error) {
 		return result, validationError("name", "required")
 	}
 	result.Name = *request.Name
-	if len(request.CoverPrintingUUID) == 0 {
-		return result, validationError("cover_printing_uuid", "required")
+	if len(request.CoverOracleID) == 0 {
+		return result, validationError("cover_oracle_id", "required")
 	}
-	if err := json.Unmarshal(request.CoverPrintingUUID, &result.CoverPrintingUUID); err != nil {
-		return result, requestDecodeError(err, "cover_printing_uuid must be a string or null")
+	if err := json.Unmarshal(request.CoverOracleID, &result.CoverOracleID); err != nil {
+		return result, requestDecodeError(err, "cover_oracle_id must be a string or null")
 	}
-	if result.CoverPrintingUUID != nil {
-		if !model.ValidUUID(*result.CoverPrintingUUID) {
-			return result, validationError("cover_printing_uuid", "must_be_a_canonical_uuid")
+	if result.CoverOracleID != nil {
+		if !model.ValidUUID(*result.CoverOracleID) {
+			return result, validationError("cover_oracle_id", "must_be_a_canonical_uuid")
 		}
-		value := strings.ToLower(*result.CoverPrintingUUID)
-		result.CoverPrintingUUID = &value
+		value := strings.ToLower(*result.CoverOracleID)
+		result.CoverOracleID = &value
 	}
 	if request.Sections == nil {
 		return result, validationError("sections", "required")
@@ -277,13 +277,13 @@ func parseDeckSave(request deckSaveRequest) (model.DeckSave, error) {
 		row := model.DeckSaveSection{Type: *section.Type, Cards: []model.DeckSaveCard{}}
 		for j, card := range *section.Cards {
 			cardField := fmt.Sprintf("%s.cards[%d]", field, j)
-			if card.PrintingUUID == nil || !model.ValidUUID(*card.PrintingUUID) {
-				return result, validationError(cardField+".printing_uuid", "must_be_a_canonical_uuid")
+			if card.OracleID == nil || !model.ValidUUID(*card.OracleID) {
+				return result, validationError(cardField+".oracle_id", "must_be_a_canonical_uuid")
 			}
 			if card.Quantity == nil || *card.Quantity <= 0 || *card.Quantity > math.MaxUint32 {
 				return result, validationError(cardField+".quantity", "must_be_1_to_4294967295")
 			}
-			row.Cards = append(row.Cards, model.DeckSaveCard{PrintingUUID: strings.ToLower(*card.PrintingUUID), Quantity: uint64(*card.Quantity)})
+			row.Cards = append(row.Cards, model.DeckSaveCard{OracleID: strings.ToLower(*card.OracleID), Quantity: uint64(*card.Quantity)})
 		}
 		result.Sections = append(result.Sections, row)
 	}
@@ -383,24 +383,24 @@ func deckCardContexts(service deckService) gin.HandlerFunc {
 			httpresponse.WriteAppError(c, err)
 			return
 		}
-		result := deckContextsResponse{Items: []deckEditContextResponse{}}
+		result := deckContextsResponse{Items: []deckContextResponse{}}
 		for _, item := range items {
-			result.Items = append(result.Items, deckEditContextResponse{RequestedPrintingUUID: item.RequestedPrintingUUID, deckContextResponse: newDeckContext(item)})
+			result.Items = append(result.Items, newDeckContext(item))
 		}
 		httpresponse.WriteJSON(c, http.StatusOK, result)
 	}
 }
 
 func parseDeckContextIDs(request deckContextsRequest) ([]string, error) {
-	if request.PrintingUUIDs == nil || len(*request.PrintingUUIDs) == 0 || len(*request.PrintingUUIDs) > 200 {
-		return nil, validationError("printing_uuids", "must_contain_1_to_200_unique_printing_uuids")
+	if request.OracleIDs == nil || len(*request.OracleIDs) == 0 || len(*request.OracleIDs) > 200 {
+		return nil, validationError("oracle_ids", "must_contain_1_to_200_unique_oracle_ids")
 	}
 	seen := map[string]bool{}
-	for i, id := range *request.PrintingUUIDs {
+	for i, id := range *request.OracleIDs {
 		if !model.ValidUUID(id) || seen[strings.ToLower(id)] {
-			return nil, validationError(fmt.Sprintf("printing_uuids[%d]", i), "must_be_a_unique_canonical_uuid")
+			return nil, validationError(fmt.Sprintf("oracle_ids[%d]", i), "must_be_a_unique_canonical_uuid")
 		}
 		seen[strings.ToLower(id)] = true
 	}
-	return *request.PrintingUUIDs, nil
+	return *request.OracleIDs, nil
 }

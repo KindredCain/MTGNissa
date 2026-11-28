@@ -37,23 +37,23 @@ type SavedDeckCard struct {
 	Name     string
 }
 
-// DeckSave contains the complete editor state submitted using printing identities.
+// DeckSave contains the complete editor state submitted using logical card identities.
 type DeckSave struct {
-	Name              string
-	CoverPrintingUUID *string
-	Sections          []DeckSaveSection
+	Name          string
+	CoverOracleID *string
+	Sections      []DeckSaveSection
 }
 
-// DeckSaveSection contains the printing quantities submitted for one section.
+// DeckSaveSection contains the logical card quantities submitted for one section.
 type DeckSaveSection struct {
 	Type  string
 	Cards []DeckSaveCard
 }
 
-// DeckSaveCard identifies one submitted printing and its positive quantity.
+// DeckSaveCard identifies one logical card and its positive quantity.
 type DeckSaveCard struct {
-	PrintingUUID string
-	Quantity     uint64
+	OracleID string
+	Quantity uint64
 }
 
 // DeckPrintingState records ownership and wishlist membership for one printing.
@@ -105,14 +105,13 @@ type DeckExceptionTotals struct {
 
 // DeckEditCardContext supplies one resolved printing and stable personal editing baselines.
 type DeckEditCardContext struct {
-	RequestedPrintingUUID string
-	Card                  CardSummary
-	Faces                 []CardFace
-	TypeGroup             string
-	OwnedQuantity         uint64
-	OtherDecksQuantity    uint64
-	OtherDecksCount       uint64
-	Statistics            DeckCardStatistics
+	Card               CardSummary
+	Faces              []CardFace
+	TypeGroup          string
+	OwnedQuantity      uint64
+	OtherDecksQuantity uint64
+	OtherDecksCount    uint64
+	Statistics         DeckCardStatistics
 }
 
 // DeckCard is one saved section entry with its display and personal card context.
@@ -141,14 +140,14 @@ type DeckSummary struct {
 
 // DeckDetail contains the saved deck, its selected cover, and all four sections.
 type DeckDetail struct {
-	ID                uint64
-	Name              string
-	SourceText        string
-	CoverPrintingUUID *string
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	Sections          []DeckSection
-	Summary           DeckSummary
+	ID            uint64
+	Name          string
+	SourceText    string
+	CoverOracleID *string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	Sections      []DeckSection
+	Summary       DeckSummary
 }
 
 // DeckListParams contains normalized deck name filters, ordering, and cursor.
@@ -212,14 +211,16 @@ type DeckCandidatePage struct {
 
 // DeckName links a matched English name to its canonical name and optional Oracle identity.
 type DeckName struct {
-	MatchedName string
-	Name        string
-	OracleID    *string
+	MatchedName     string
+	Name            string
+	OracleID        *string
+	CommanderLeader bool
 }
 
-// ParsedDeckCard contains the selected display printing and parsed section quantity.
+// ParsedDeckCard contains a resolved logical identity, canonical name, and section quantity.
 type ParsedDeckCard struct {
-	Card     CardSummary
+	OracleID string
+	Name     string
 	Quantity uint64
 }
 

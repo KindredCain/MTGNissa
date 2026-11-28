@@ -56,7 +56,7 @@
 | `error` | `ErrorDTO` | 是 | 成功时固定为 `null`，失败时必填 |
 | `request_id` | string | 否 | 本次请求最终 ID，最长 128 字节 |
 
-`ErrorDTO` 必须包含非空 `code` 和安全的 `message`。可选 `details` 是对象数组；字段校验项使用 `field` 与 `reason`，代码解析项使用从 1 开始的 `line`、`reason` 和可选的安全输入摘要 `input`。同一项不得同时返回 `field` 和 `line`。`field` 使用从请求 DTO 根开始的点号与零基数组下标格式，例如 `sections[1].cards[3].printing_uuid`、`printing_uuids[2]`；不得混用 JSON Pointer、美元符号路径或一基数组下标。
+`ErrorDTO` 必须包含非空 `code` 和安全的 `message`。可选 `details` 是对象数组；字段校验项使用 `field` 与 `reason`，代码解析项使用从 1 开始的 `line`、`reason` 和可选的安全输入摘要 `input`。同一项不得同时返回 `field` 和 `line`。`field` 使用从请求 DTO 根开始的点号与零基数组下标格式，例如 `sections[1].cards[3].oracle_id`、`oracle_ids[2]`；不得混用 JSON Pointer、美元符号路径或一基数组下标。
 
 下文各接口的响应示例为统一信封中的 `data` 内容，实际 HTTP 响应仍必须包裹完整信封。
 
@@ -168,13 +168,13 @@ rarity: common | uncommon | rare | mythic | special | bonus
 }
 ```
 
-`printing_uuid` 是 `mtgnissa_card_printing.uuid`，用于定位普通卡牌的具体印刷及语言版本，也是详情、收藏、愿望单、卡组候选上下文、编辑提交和日志使用的业务标识。单面牌使用自身语言印刷行的 UUID；双面或多牌面牌的各卡面行各有 UUID，对外版本入口统一使用同一印刷、同一语言主牌面（`face_index = 0`）的语言印刷 UUID，其余牌面随同返回，不拆分收藏或愿望单。客户端只回传后端返回的规范 `printing_uuid`，不得改用基础卡面的 `mtgnissa_card.uuid` 或图片 ID。
+`printing_uuid` 是 `mtgnissa_card_printing.uuid`，用于定位普通卡牌的具体印刷及语言版本，也是详情、气泡、收藏、愿望单和卡牌操作日志使用的业务标识。单面牌使用自身语言印刷行的 UUID；双面或多牌面牌的各卡面行各有 UUID，对外版本入口统一使用同一印刷、同一语言主牌面（`face_index = 0`）的语言印刷 UUID，其余牌面随同返回，不拆分收藏或愿望单。客户端只回传后端返回的规范 `printing_uuid`，不得改用基础卡面的 `mtgnissa_card.uuid` 或图片 ID。
 
 普通列表、详情、收藏和愿望单摘要、卡组展示及编辑上下文均从主卡面语言入口展开完整基础卡面；副卡面缺少该语言的印刷行时仍保留该卡面，使用对应基础属性、既有中文翻译回退和基础图片回退。只有副卡面语言行而没有主卡面入口的版本不返回独立列表项，也不以副卡面 UUID 替代入口。普通列表的名称筛选仍匹配当前语言任一卡面的实际 `printed_name`，命中后返回主卡面入口。
 
 `scryfall_id` 是可空的外部图片来源标识，不作为普通卡牌请求参数或业务键。后端通过语言印刷行的 `card_uuid` 读取基础卡面；图片优先使用语言印刷行的 `scryfall_id`，缺失时仅图片来源回退到 `mtgnissa_card.scryfall_id`，并返回已经解析完成的 `CardImageDTO`。该回退不改写 `printing_uuid`、语言、收藏、愿望单、跳转目标或日志身份。前端只消费图片 URL，不自行拼接地址。Token 另用 `TokenSummaryDTO`，不复用普通卡牌业务入口。
 
-`oracle_id` 是只读逻辑卡牌标识，数据源缺失时为 `null`。前端可用它在本地去重、合并和判断同卡，但不得放入路径、查询参数或 mutation 请求；请求仍提交 `printing_uuid`，后端解析其 `oracle_id` 后执行逻辑卡查询、统计和卡组持久化。无 Oracle 身份的卡不允许加入卡组。`deck_card` 的数据库身份为 `(deck_id, section_type, oracle_id)`，API 不定义 `deck_card_id`。Set 业务标识为 `mtgnissa_set.code`；查询参数称 `set_code`，`SetRefDTO` 及 Set 列表项中直接用 `code` 表示，不再提供独立 Set UUID。
+`oracle_id` 是逻辑卡牌标识，数据源缺失时为 `null`。请求按业务对象固定使用一种身份：具体版本使用 `printing_uuid`，卡组牌张、编辑上下文及封面使用 `oracle_id`；响应可同时提供两种身份。后端负责身份及业务校验和展示版本选择。无 Oracle 身份的卡可收藏或加入愿望单，但不能加入卡组。`deck_card` 的数据库身份为 `(deck_id, section_type, oracle_id)`，API 不定义 `deck_card_id`。Set 业务标识为 `mtgnissa_set.code`；查询参数称 `set_code`，`SetRefDTO` 及 Set 列表项中直接用 `code` 表示，不再提供独立 Set UUID。
 
 收藏和愿望单的具体版本引用以主牌面 `printing_uuid` 为键；同一印刷、同一语言的多个牌面共用数量或星标，不将共享卡图或缺失外部图片 ID 的不同语言版本合并。App DB 只按该业务身份及所需快照处理个人状态；Card DB 展示信息按当前批次 UUID 集合批量补齐，不执行跨数据库 SQL JOIN。稳定分组键、详情目标和 mutation 目标均使用 `printing_uuid`，图片 ID 仅供图片解析及既定非语言基础印刷选择使用。
 
@@ -192,7 +192,7 @@ rarity: common | uncommon | rare | mythic | special | bonus
 |  | `display_name` | string | 否 | 翻译后名称，缺失时为英文名称 |
 |  | `released_at` | date | 是 | 数据源缺失时为 `null` |
 | `CardSummaryDTO` | `printing_uuid` | string | 否 | 主牌面语言印刷 UUID，具体印刷及语言版本业务标识，也是详情入口 |
-|  | `oracle_id` | string | 是 | 只读逻辑卡牌标识；数据源缺失时为 `null` |
+|  | `oracle_id` | string | 是 | 逻辑卡牌标识；数据源缺失时为 `null` |
 |  | `name` | string | 否 | 英文组合卡名 |
 |  | `display_name` | string | 否 | 翻译后组合卡名，缺失时回退英文 |
 |  | `set` | `SetRefDTO` | 否 | 当前展示系列 |
@@ -214,9 +214,9 @@ rarity: common | uncommon | rare | mythic | special | bonus
 
 | 输入 | 约束 |
 | --- | --- |
-| `printing_uuid`、`cover_printing_uuid`、`printing_uuids[]` | 规范 UUID 字符串；使用服务端返回的语言印刷业务标识，多牌面使用主牌面 UUID |
+| `printing_uuid` | 规范 UUID 字符串；使用服务端返回的语言印刷业务标识，多牌面使用主牌面 UUID |
 | `set_code` | 非空字符串，最长 16 字符；使用后端返回的 `mtgnissa_set.code` 原值，不是 UUID，客户端不改变大小写 |
-| 响应中的 `oracle_id` | 规范 UUID 字符串或 `null`；只读，不能作为请求参数 |
+| `oracle_id`、`oracle_ids[]`、`cover_oracle_id` | 逻辑卡牌请求使用规范 UUID 字符串；`cover_oracle_id` 可为 `null`，表示不设置封面；普通卡牌响应的 `oracle_id` 在数据源缺失时可为 `null` |
 | `deck_id` | 十进制正整数字符串，最长 20 位 |
 | 列表和搜索 `q` | 去除首尾空白后最长 512 个 Unicode 字符；全空白按未提供处理，全局搜索的非空 `q` 必填 |
 | 卡组名称 | 去除首尾空白后 1–255 个 Unicode 字符；内部禁止换行（包括 CR、LF 及 Unicode 换行／分隔符），保存规范化后的单行值；违反时返回 `422 validation_failed`，定位 `name` |
@@ -784,7 +784,7 @@ counted_total
   "deck_id": "12",
   "name": "Superfriends",
   "source_text": "About\nName Superfriends\n...",
-  "cover_printing_uuid": "00000000-0000-0000-0000-000000000000",
+  "cover_oracle_id": "00000000-0000-0000-0000-000000000010",
   "created_at": "2026-10-01T04:00:00Z",
   "updated_at": "2026-10-09T04:00:00Z",
   "sections": [
@@ -865,8 +865,8 @@ counted_total
 | `DeckSectionDTO` | `type` | `deck_section` | 否 | 四个固定分区之一 |
 |  | `quantity` | integer | 否 | 本分区 `cards[].quantity` 之和 |
 |  | `cards` | `DeckCardDTO[]` | 否 | 空分区为 `[]` |
-| `DeckCardDTO` | `printing_uuid` | string | 否 | 与内嵌 `card.printing_uuid` 相同；请求回传该字段 |
-|  | `oracle_id` | string | 否 | 与内嵌 `card.oracle_id` 相同；只读，不得放入保存请求 |
+| `DeckCardDTO` | `printing_uuid` | string | 否 | 与内嵌 `card.printing_uuid` 相同；当前展示版本及详情入口 |
+|  | `oracle_id` | string | 否 | 与内嵌 `card.oracle_id` 相同；逻辑卡牌身份 |
 |  | `quantity` | integer | 否 | 当前分区编辑数量，最小为 1 |
 |  | `type_group` | `deck_card_type_group` | 否 | 后端确定的单一牌列归类；只用于决定非指挥官牌显示在哪个固定类型列 |
 |  | `card` | `CardSummaryDTO` | 否 | 自动选定的展示版本及详情入口 |
@@ -885,7 +885,7 @@ counted_total
 |  | `is_land` | boolean | 否 | 是否为地牌 |
 |  | `can_be_commander` | boolean | 否 | 当前印刷主牌面的 `commander_leader`，表示是否可进入指挥官区 |
 
-顶层 `cover_printing_uuid` 类型为 `string | null`。后端读取数据库中的 `deck.cover_oracle_id`，按与卡组牌张相同的统一展示版本规则选择具体印刷，并把选中记录的 `printing_uuid` 返回；未配置封面时为 `null`。非空值必须与 `sections` 中该封面逻辑卡对应的 `DeckCardDTO.printing_uuid` 一致，前端直接用它标记当前封面并初始化待提交值，不再接收或处理封面的 `oracle_id`。用户重新选择封面时，将待提交值改为被点击卡牌的 `printing_uuid`；保存成功返回的 `cover_printing_uuid` 可能因后端重新选择展示版本而与请求值不同，前端以响应为准。顶层 `sections` 必须按 `commander`、`mainboard`、`sideboard`、`maybeboard` 顺序返回四项。`summary.counted_total` 统计指挥官、主牌和备牌，备选不计入；`collection_rate` 范围为 0 至 1，`counted_total = 0` 时固定为 0。两个异常汇总对象均包含非负的 `distinct_cards` 和 `missing_quantity`，没有对应异常时仍返回两个零值。统计范围由前端根据外层 `DeckSectionDTO.type` 选择，不能通过删除非统计分区的原始属性来表达；同一逻辑卡同时位于不同分区时，各分区中的 `DeckCardDTO` 独立携带本区数量和同一份统计属性。
+顶层 `cover_oracle_id` 类型为 `string | null`，直接返回已配置封面的逻辑身份，未配置时为 `null`。前端按逻辑身份标记及选择封面；图片使用该逻辑卡的当前展示版本。顶层 `sections` 必须按 `commander`、`mainboard`、`sideboard`、`maybeboard` 顺序返回四项。`summary.counted_total` 统计指挥官、主牌和备牌，备选不计入；`collection_rate` 范围为 0 至 1，`counted_total = 0` 时固定为 0。两个异常汇总对象均包含非负的 `distinct_cards` 和 `missing_quantity`，没有对应异常时仍返回两个零值。统计范围由前端根据外层 `DeckSectionDTO.type` 选择，不能通过删除非统计分区的原始属性来表达；同一逻辑卡同时位于不同分区时，各分区中的 `DeckCardDTO` 独立携带本区数量和同一份统计属性。
 
 界面中的主牌可见区域同时承载 `commander` 和 `mainboard` 两个真实分区：`commander` 只显示在固定指挥官列，`mainboard` 显示在其余类型列；备牌、备选分别对应 `sideboard`、`maybeboard`。视觉上的同区展示不得合并或改写 API 分区，保存时仍提交四个真实分区。
 
@@ -899,7 +899,7 @@ counted_total
 
 `can_be_commander` 读取当前印刷主牌面的 `mtgnissa_card.commander_leader`，来源为 MTGJSON `leadershipSkills.commander`；后端不从类型栏推导，前端直接使用返回值。该字段只判断指挥官资格，不代表完整的 Commander 赛制合法性。
 
-- 卡组牌张使用具体展示版本的 `printing_uuid` 发起请求，同时把 `oracle_id` 作为只读属性返回。前端用 `oracle_id` 在本地判断同一逻辑卡、合并同分区数量，用 `printing_uuid` 展示、跳转和保存；后端保存前再次把 `printing_uuid` 解析为 `oracle_id`，不得信任客户端回传逻辑身份。
+- 卡组牌张按逻辑身份编辑和保存，展示版本不作为持久化身份。
 - 后端按“拥有版本 → 愿望单版本 → 最新印刷版本；同层发行日期降序；同日 `printing_uuid` 升序”选择用于展示和详情跳转的 `card`。
 - 每个 `DeckCardDTO.statistics` 都返回前端计算统计图、概率表和分组所需的原始属性，包括备牌和备选区；前端当前只用指挥官和主牌的 `quantity` 计权。备牌或备选拖入主牌后直接使用随卡牌已有的属性重算，不得为拖拽再次请求后端或 Card DB。
 - 详情统计中的整体法术力曲线及其类型、颜色、功能标签子曲线必须排除 `statistics.is_land = true` 的牌；因此任一牌面为地的多牌面牌整体排除，平均法术力值同样排除。颜色子曲线与颜色数量分布中的 `W/U/B/R/G` 读取主牌面的 `statistics.colors`，空数组不进入任何颜色；只有主牌面的 `statistics.mana_cost` 明确包含 `{C}` 或包含 `C` 的复合符号时才按牌张数进入无色，同一张牌含多个无色符号也只计一次。费用颜色同样由前端解析主牌面的 `statistics.mana_cost`：混血、非瑞克西亚等复合符号按其中包含的全部 `W/U/B/R/G/C` 分别各计 1 点；只有 `{C}` 或明确包含 `C` 的复合符号计入无色，通用数字、变量符号和“任意颜色”不得计入 `C`。产费颜色只按主牌面的 `statistics.produced_mana` 中明确返回的各颜色分别计权，只有数组明确包含 `C` 时才计入无色。
@@ -917,29 +917,27 @@ counted_total
 ```json
 {
   "name": "Superfriends upgraded",
-  "cover_printing_uuid": "00000000-0000-0000-0000-000000000000",
+  "cover_oracle_id": "00000000-0000-0000-0000-000000000010",
   "sections": [
     {
       "type": "commander",
-      "cards": [{"printing_uuid": "00000000-0000-0000-0000-000000000000", "quantity": 1}]
+      "cards": [{"oracle_id": "00000000-0000-0000-0000-000000000010", "quantity": 1}]
     },
     {
       "type": "mainboard",
-      "cards": [{"printing_uuid": "00000000-0000-0000-0000-000000000000", "quantity": 2}]
+      "cards": [{"oracle_id": "00000000-0000-0000-0000-000000000010", "quantity": 2}]
     }
   ]
 }
 ```
 
-- 顶层 `name`、`cover_printing_uuid`、`sections` 必填；`cover_printing_uuid` 类型为 `string | null`，`null` 表示不设置封面。每个分区对象的 `type`、`cards` 必填，每个卡牌对象的 `printing_uuid`、`quantity` 必填。四种分区类型可以不全部出现，缺少的分区按空处理；`commander` 允许缺少或 `cards: []`，保存不得要求至少存在一张指挥官。同一分区内映射到相同 `oracle_id` 的多个 `printing_uuid` 不得形成重复明细，后端按逻辑卡合并数量并校验上限；数量必须为正整数。
-- 后端必须把非空 `cover_printing_uuid` 解析为对应 `oracle_id`，并确认该逻辑卡同时存在于本次 `sections` 解析出的任一分区中，可以来自指挥官、主牌、备牌或备选区。封面逻辑卡不在本次卡组内容中时返回 `422 validation_failed`，`details[].field` 为 `cover_printing_uuid`、`reason` 为 `cover_card_not_in_deck`，不得自动改选其他牌或部分保存。前端删除封面逻辑卡在全部分区中的最后一条记录时必须把本地 `cover_printing_uuid` 同步清为 `null`。
-- `sections[].cards[]` 和顶层 `cover_printing_uuid` 都只提交后端此前返回的具体卡牌 `printing_uuid`，由后端解析并验证对应 `oracle_id`。这些具体印刷标识不会作为 `deck_card` 或封面的持久化身份，也不承诺保存后继续展示该具体印刷。后端验证全部标识仍有效且具有 `oracle_id`，再按当前名称和真实分区内容生成标准 `source_text`，并把封面解析结果保存为 `deck.cover_oracle_id`；请求不接受客户端提供任何 `oracle_id`。成功响应中的展示 `printing_uuid` 仍由后端按统一展示版本规则重新选择，因此可以与保存请求提交的值不同。这是卡组不保存具体印刷版本的有意产品行为。
-- 保存请求中的 `cover_printing_uuid` 不存在或已经失效时返回 `422 card_reference_invalid`，`details[].field` 为 `cover_printing_uuid`；记录存在但没有 `oracle_id` 时返回 `422 deck_card_not_supported` 并使用同一字段路径。任一失败都不允许部分保存。
-- 标准代码中的拼牌（`layout = split`）使用完整英文牌名，其他牌使用主牌面英文名。
-- 保存请求中任一 `printing_uuid` 不存在或已经失效时返回 `422 card_reference_invalid`，以 `sections[n].cards[m].printing_uuid` 定位；记录存在但没有 `oracle_id` 时返回 `422 deck_card_not_supported` 并使用相同字段路径。任一失败都不允许部分保存。
-- 保存前，后端必须读取提交印刷主牌面的 `commander_leader` 重新校验 `commander` 分区中的每张牌。值为 `false` 时返回 `422 validation_failed`，以 `sections[n].cards[m].printing_uuid` 定位，并在该明细中返回 `reason: "commander_card_not_eligible"`；不得自动移入主牌，也不得部分保存。客户端回传内容不能绕过该校验。
-- 不检查客户端读取卡组后的数据库状态，也不判断提交内容是否来自旧页面。同一 App DB 事务中锁定目标卡组、替换 `deck_card` 并更新名称、封面逻辑卡和标准代码；并发保存按取得目标卡组写锁的顺序串行执行，最后一次成功提交的完整编辑态成为当前权威状态。
-- 规范化后的名称、封面逻辑卡、分区和数量均与当前权威状态相同时，不替换明细、不更新 `updated_at`，也不写“修改卡组”日志，直接返回当前完整详情。
+- 顶层 `name`、`cover_oracle_id`、`sections` 必填；封面为规范 Oracle ID 或 `null`。分区的 `type`、`cards` 及牌张的 `oracle_id`、`quantity` 必填。缺少的分区按空处理，指挥官允许为空。同一分区内相同 Oracle 合并数量并校验上限。
+- 非空封面必须属于本次提交的任一分区，否则返回 `422 validation_failed`，定位 `cover_oracle_id`，原因为 `cover_card_not_in_deck`。删除封面逻辑卡的最后一条记录时，前端同步清空封面。
+- 后端按统一规则选择展示版本，读取权威名称、主牌面 `commander_leader` 和统计属性，再生成标准 `source_text`。拼牌使用完整英文名，其他牌使用主牌面英文名；具体印刷不作为持久化身份。
+- 任一 Oracle 没有可用的主牌面印刷时返回 `422 card_reference_invalid`，定位原始 `sections[n].cards[m].oracle_id` 或 `cover_oracle_id`，不部分保存。
+- 指挥官资格不符时返回 `422 validation_failed`，定位 `sections[n].cards[m].oracle_id`，原因为 `commander_card_not_eligible`；不得自动移入主牌。
+- 同一 App DB 事务中锁定卡组、替换明细并更新名称、封面、标准代码和统计；并发保存按写锁顺序执行，最后一次成功提交为权威状态。
+- 规范化后的名称、封面、分区和数量未变化时，不替换明细、不更新统计、`updated_at` 或日志，直接返回当前完整详情。
 - 成功返回更新后的完整卡组详情。
 
 ### 8.5 `POST /api/v1/decks/{deck_id}/copies`
@@ -980,35 +978,27 @@ counted_total
 {
   "name": "Example",
   "sections": [
-    {"type":"commander","cards":[]},
+    {
+      "type": "commander",
+      "cards": []
+    },
     {
       "type": "mainboard",
       "cards": [
         {
-          "printing_uuid": "00000000-0000-0000-0000-000000000000",
           "oracle_id": "00000000-0000-0000-0000-000000000010",
-          "quantity": 1,
-          "card": {
-            "printing_uuid":"00000000-0000-0000-0000-000000000000",
-            "oracle_id":"00000000-0000-0000-0000-000000000010",
-            "name":"Sol Ring",
-            "display_name":"阳光戒",
-            "set":{"code":"CMM","name":"Commander Masters","display_name":"指挥官大师","released_at":"2023-08-04"},
-            "collector_number":"396",
-            "language":{"code":"en","sort_order":1},
-            "released_at":"2023-08-04",
-            "cmc":1,
-            "mana_cost":"{1}",
-            "colors":[],
-            "rarity":"uncommon",
-            "layout":"normal",
-            "images":{"front_url":"https://...","back_url":null,"has_distinct_back":false}
-          }
+          "quantity": 1
         }
       ]
     },
-    {"type":"sideboard","cards":[]},
-    {"type":"maybeboard","cards":[]}
+    {
+      "type": "sideboard",
+      "cards": []
+    },
+    {
+      "type": "maybeboard",
+      "cards": []
+    }
   ]
 }
 ```
@@ -1025,11 +1015,11 @@ counted_total
 }
 ```
 
-失败不得返回部分解析结果。成功时固定返回四个分区且空分区为 `[]`；顺序与输入文本无关，固定为 `commander`、`mainboard`、`sideboard`、`maybeboard`。输入代码可以省略 `Commander` 段，解析结果中的 `commander.cards` 此时为 `[]`，不得因为没有指挥官而报错。卡牌行中的 Set 代码、收藏编号和 `*F*` 被有意忽略，不能指定具体印刷、语言或工艺；卡名取首个 `//` 前的内容并去除首尾空白，在 `mtgnissa_card` 主牌面（`face_index IN (-1,0)`）按 `name` 或 `face_name` 不区分大小写等值匹配，并按 Oracle 去重，再按统一规则选择展示版本并返回主牌面 `printing_uuid`。命中记录没有 `oracle_id` 时整次返回 `422 deck_parse_failed`，以原代码行定位并返回 `reason: "deck_card_not_supported"`，不把 UUID 当作 Oracle 身份保存。`Commander` 分区中的每张牌都按 `can_be_commander` 同一规则校验；不符合资格时整次解析失败，对应行的 `reason` 为 `commander_card_not_eligible`，不返回或应用部分解析结果。
+失败不得返回部分解析结果。成功时固定返回四个分区且空分区为 `[]`；顺序与输入文本无关，固定为 `commander`、`mainboard`、`sideboard`、`maybeboard`。输入代码可以省略 `Commander` 段，解析结果中的 `commander.cards` 此时为 `[]`，不得因为没有指挥官而报错。卡牌行中的 Set 代码、收藏编号和 `*F*` 被有意忽略，不能指定具体印刷、语言或工艺；卡名取首个 `//` 前的内容并去除首尾空白，在 `mtgnissa_card` 主牌面（`face_index IN (-1,0)`）按 `name` 或 `face_name` 不区分大小写等值匹配，并按 Oracle 去重，返回逻辑身份及数量，不选择展示印刷。命中记录没有 `oracle_id` 时整次返回 `422 deck_parse_failed`，以原代码行定位并返回 `reason: "deck_card_not_supported"`，不把 UUID 当作 Oracle 身份保存。`Commander` 分区在名称匹配阶段按主牌面 `commander_leader` 校验资格；不符合资格时整次解析失败，对应行的 `reason` 为 `commander_card_not_eligible`，不返回或应用部分解析结果。
 
 响应 `name` 类型为 `string | null`。代码中存在合法、非空且未超出长度上限的 `About`／`Name ` 行时返回解析出的规范化名称；没有 `Name ` 行，或 `Name ` 后为空白、超出长度上限时返回 `null`。`null` 表示“未提供有效的名称覆盖”，前端必须保留读取前的当前名称输入值，不得把名称设为 `null`，也不得清空或回退为已保存名称。名称元数据无效不得影响卡牌解析，也不得导致整次解析失败。
 
-解析响应只负责表达卡名解析结果、分区、数量和后端选定的展示印刷，不返回拥有量、其他卡组占用或完整统计属性。前端收到成功结果后，对响应中的 `printing_uuid` 去重并排除已经缓存的编辑上下文，再按每批最多 200 项调用 `POST /api/v1/decks/{deck_id}/card_contexts`。只有所有批次均成功且返回项完整时，前端才一次性替换当前未保存编辑态；解析请求或任一上下文批次失败时均不得部分覆盖原编辑内容。
+解析响应只返回名称覆盖、分区、Oracle 身份和数量。前端收到成功结果后，按 `oracle_id` 去重并排除已经缓存的编辑上下文，再按每批最多 200 项调用 `POST /api/v1/decks/{deck_id}/card_contexts`。只有所有批次均成功且返回项完整时，前端才一次性替换当前未保存编辑态；解析请求或任一上下文批次失败时均不得部分覆盖原编辑内容。
 
 ### 8.8 `GET /api/v1/decks/{deck_id}/cards/search`
 
@@ -1037,9 +1027,9 @@ counted_total
 
 正式搜索只在点击“搜索”按钮或点击名称联想项时主动触发；输入变化本身只可能请求 8.10 的 `q%` 联想，不自动请求本接口。按钮不受联想最小长度限制；重复提交同一查询期间锁定按钮。关键字变化后尚未提交时继续保留上次正式结果，新查询成功后替换结果、更新计数并重置结果视口。
 
-响应使用通用游标结构，`total` 是名称条件下按 `oracle_id` 去重后的完整数量；每项为 `DeckCardCandidateDTO`，固定包含 `card: CardSummaryDTO` 和 `faces: CardFaceDTO[]`。`faces` 与卡牌详情使用同一结构，按 `face_index` 返回所选印刷的全部牌面，包含各牌面的文字及图片；单面牌返回一项。候选展示沿用全局搜索规则，保留名称命中的版本和语言，返回主牌面 `printing_uuid`；空关键字沿用全局无名称条件的代表版本规则。卡组的个人展示版本在首次加入时由上下文接口选择。按候选主牌面英文名不区分大小写 A–Z、`oracle_id ASC` 排序并生成绑定关键字和 `exact` 模式的游标；前端使用只读 `oracle_id` 判断主牌中是否已存在该卡。空 Oracle 卡不返回，也不得通过上下文、导入或保存绕过限制。
+响应使用通用游标结构，`total` 是名称条件下按 `oracle_id` 去重后的完整数量；每项为 `DeckCardCandidateDTO`，固定包含 `card: CardSummaryDTO` 和 `faces: CardFaceDTO[]`。`faces` 与卡牌详情使用同一结构，按 `face_index` 返回所选印刷的全部牌面，包含各牌面的文字及图片；单面牌返回一项。候选展示沿用全局搜索规则，保留名称命中的版本和语言，返回主牌面 `printing_uuid`；空关键字沿用全局无名称条件的代表版本规则。卡组的个人展示版本在首次加入时由上下文接口选择。按候选主牌面英文名不区分大小写 A–Z、`oracle_id ASC` 排序并生成绑定关键字和 `exact` 模式的游标；前端使用 `oracle_id` 判断主牌中是否已存在该卡。空 Oracle 卡不返回，也不得通过上下文、导入或保存绕过限制。
 
-候选搜索保持轻量，不返回拥有量、其他卡组占用或完整统计属性。用户首次点击某个尚无编辑上下文的候选项“加入”时，前端先以该项 `card.printing_uuid` 调用下述批量上下文接口；成功后把牌加入本地编辑态，失败时不加入并打开统一错误弹窗。已经缓存上下文的逻辑卡再次加入时不重复请求。
+候选搜索保持轻量，不返回拥有量、其他卡组占用或完整统计属性。用户首次点击某个尚无编辑上下文的候选项“加入”时，前端先以该项 `card.oracle_id` 调用下述批量上下文接口；成功后把牌加入本地编辑态，失败时不加入并打开统一错误弹窗。已经缓存上下文的逻辑卡再次加入时不重复请求。
 
 ### 8.9 `POST /api/v1/decks/{deck_id}/card_contexts`
 
@@ -1047,19 +1037,18 @@ counted_total
 
 ```json
 {
-  "printing_uuids": [
-    "00000000-0000-0000-0000-000000000000"
+  "oracle_ids": [
+    "00000000-0000-0000-0000-000000000010"
   ]
 }
 ```
 
-`printing_uuids` 是必填字段，必须为去重后的非空数组，最多 200 项。响应保持请求顺序，每项为 `DeckEditCardContextDTO`：
+`oracle_ids` 是必填字段，必须为去重后的非空数组，最多 200 项。响应保持请求顺序，每项为 `DeckEditCardContextDTO`：
 
 ```json
 {
   "items": [
     {
-      "requested_printing_uuid": "00000000-0000-0000-0000-000000000000",
       "printing_uuid": "00000000-0000-0000-0000-000000000000",
       "oracle_id": "00000000-0000-0000-0000-000000000010",
       "card": {
@@ -1098,8 +1087,8 @@ counted_total
 }
 ```
 
-- `requested_printing_uuid` 原样回显请求数组当前位置的标识，只用于前端关联响应；`printing_uuid` 是后端根据解析出的 `oracle_id` 按统一规则重新选择的最终展示版本，两者允许不同。`card` 是完整 `CardSummaryDTO`，其 `printing_uuid`、`oracle_id` 必须与外层最终展示字段一致；`faces: CardFaceDTO[]` 按 `face_index` 返回该展示印刷的全部牌面，与卡牌详情及卡组详情使用相同结构；卡图选择规则与卡组详情一致。
-- 任一请求数组元素不存在或已经失效时，整个请求返回 `422 card_reference_invalid`，并以 `printing_uuids[n]` 定位原始元素，不返回部分结果。记录存在但 `oracle_id` 为空时返回 `422 deck_card_not_supported`，使用相同字段路径定位。
+- 响应的 `oracle_id` 对应请求数组当前位置的逻辑身份，`printing_uuid` 是后端按统一规则选择的展示版本。`card` 与外层身份一致；`faces` 返回该展示印刷的全部牌面，结构及卡图规则与卡组详情一致。
+- 任一 Oracle 没有可用的主牌面印刷时，整个请求返回 `422 card_reference_invalid`，以 `oracle_ids[n]` 定位原始元素，不返回部分结果。
 - `owned_quantity` 是当前逻辑卡实际拥有量；`other_decks_quantity` 和 `other_decks_count` 明确排除当前 `deck_id`，作为前端计算当前未保存编辑态下所有卡组合计及使用卡组数的稳定基线。
 - `statistics` 直接复用 `DeckCardStatisticsDTO`；数量不属于该 DTO，前端始终使用卡牌在当前分区的 `quantity` 计权。卡组详情、代码解析后批量补齐上下文和首次增加卡牌三条路径取得的统计属性结构必须一致。
 - 前端负责本地维护分区数量、同分区 `oracle_id` 合并、固定排序、总张数、异常、收集率和统计结果。卡组代码输入框只作为读取卡组配置的输入入口：读取成功后由解析结果生成前端卡牌列表，后续列表编辑不得反向更新输入框，前端也不维护标准代码预览。保存时后端以请求中的名称和四个真实分区为权威内容，重新生成标准 `source_text` 并入库。上下文只在代码解析成功、首次加入尚未缓存的逻辑卡，或缓存被明确失效时批量取得；加减数量、拖拽分区和重复加入已缓存卡牌不得逐次请求后端。

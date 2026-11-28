@@ -10,9 +10,8 @@ type State = {
   deck: Deck;
   dirty: boolean;
   baseline: string;
-  cover_oracle_id?: string;
   name: (name: string) => void;
-  cover: (printing_uuid: string | null) => void;
+  cover: (oracle_id: string | null) => void;
   quantity: (
     section: SectionType,
     oracle_id: string,
@@ -32,28 +31,17 @@ type State = {
 };
 export function create_editor(initial: Deck) {
   return createStore<State>((set, get) => {
-    let cover_oracle_id = initial.sections
-      .flatMap((section) => section.cards)
-      .find(
-        (card) => card.printing_uuid === initial.cover_printing_uuid,
-      )?.oracle_id;
     function commit(deck: Deck) {
       const all = deck.sections.flatMap((section) => section.cards);
-      if (deck.cover_printing_uuid !== get().deck.cover_printing_uuid)
-        cover_oracle_id = all.find(
-          (card) => card.printing_uuid === deck.cover_printing_uuid,
-        )?.oracle_id;
       if (
-        deck.cover_printing_uuid &&
-        !all.some((card) => card.oracle_id === cover_oracle_id)
+        deck.cover_oracle_id &&
+        !all.some((card) => card.oracle_id === deck.cover_oracle_id)
       )
-        deck = { ...deck, cover_printing_uuid: null };
+        deck = { ...deck, cover_oracle_id: null };
       const next = with_summary(deck);
       set({
         deck: next,
-        cover_oracle_id: next.cover_printing_uuid ? cover_oracle_id : undefined,
-        dirty:
-          JSON.stringify(deck_save(next, cover_oracle_id)) !== get().baseline,
+        dirty: JSON.stringify(deck_save(next)) !== get().baseline,
       });
     }
     function alter(
@@ -82,11 +70,10 @@ export function create_editor(initial: Deck) {
       deck: initial,
       dirty: false,
       baseline: JSON.stringify(deck_save(initial)),
-      cover_oracle_id,
-      serialize: () => deck_save(get().deck, cover_oracle_id),
+      serialize: () => deck_save(get().deck),
       name: (name) => commit({ ...get().deck, name }),
-      cover: (printing_uuid) =>
-        commit({ ...get().deck, cover_printing_uuid: printing_uuid }),
+      cover: (oracle_id) =>
+        commit({ ...get().deck, cover_oracle_id: oracle_id }),
       quantity: (section, oracle_id, delta) => {
         const card = get()
           .deck.sections.find((part) => part.type === section)

@@ -269,7 +269,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** @description Atomically replaces the saved name, cover and four real section contents; no Idempotency-Key or optimistic version is used. Missing sections are empty and commander may be empty. The backend validates printing references and Oracle support, commander eligibility, case/Oracle deduplication, merged quantity bounds and cover membership. Any failure preserves the prior saved deck. Submit printing_uuid, not oracle_id or source_text. The backend generates standard source_text and may return a different representative printing. Standard code uses complete names for split cards and main-face names for other cards. Validation failures include 422 card_reference_invalid, deck_card_not_supported or validation_failed with field paths. Invalid section enum values or duplicate section types return 422 validation_failed at sections[n].type. If normalized name, cover and section contents equal the saved definition, the backend returns the current detail without changing updated_at or writing a modification log. */
+    /** @description Atomically replaces the saved name, logical cover and four real section contents; no Idempotency-Key or optimistic version is used. Submit oracle_id for cards and cover_oracle_id for the cover, not printing IDs or source_text. Missing sections and an empty commander are valid. The backend selects display printings, reads authoritative names and commander eligibility, merges same-Oracle quantities within each section, validates bounds and cover membership, and generates standard source_text. Any failure preserves the prior saved deck. Standard code uses complete names for split cards and main-face names for other cards. Unknown Oracles return 422 card_reference_invalid at the original field; invalid sections, quantities, commander eligibility and cover membership return 422 validation_failed. If normalized name, cover and section contents equal the saved definition, return current detail without changing statistics, updated_at or operation logs. */
     post: operations["post_decks_deck_id_save"];
     delete?: never;
     options?: never;
@@ -320,7 +320,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** @description Read-only parse of deck code; does not save or partially modify a deck. Supports About/Commander/Deck/Sideboard/Maybeboard, quantities and card names; Set/collector/foil decorations do not select a printing. Card names use the trimmed text before the first // and match English name or face_name on main faces, deduplicated by Oracle. Name=null means no valid name override, not clear the current name. After parsing, deduplicate requested printing UUIDs and fetch uncached contexts in batches of at most 200. Apply the result only when parsing and every context batch succeed. Unknown/ambiguous cards produce 422 deck_parse_failed with line details; commander eligibility is validated on the backend. */
+    /** @description Read-only parse of deck code; does not save or partially modify a deck. Supports About/Commander/Deck/Sideboard/Maybeboard, quantities and card names; Set/collector/foil decorations do not select a printing. Card names match English name or face_name on main faces, deduplicated by Oracle. Returns only Oracle identities and quantities in each section, without selecting display printings or reading personal state. Name=null preserves the current name. Fetch uncached contexts by Oracle in batches of at most 200, then apply the result only when all batches succeed. Unknown/ambiguous cards produce 422 deck_parse_failed with line details; commander eligibility uses the matched main-face commander_leader column. */
     post: operations["post_decks_deck_id_parse_code"];
     delete?: never;
     options?: never;
@@ -337,7 +337,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** @description Read-only all-or-nothing batch of 1-200 unique canonical printing UUIDs, with no idempotency key and no log writes. Response items preserve request order and echo requested_printing_uuid. The final printing_uuid may differ because the backend selects a representative of the resolved Oracle card; outer identity must agree with card. other_decks quantities/counts exclude this deck and form the stable baseline for unsaved editor calculations. */
+    /** @description Read-only all-or-nothing batch of 1-200 unique canonical Oracle IDs, with no idempotency key and no log writes. Response items preserve request order; oracle_id identifies the requested logical card and printing_uuid identifies its backend-selected display version. Outer identity must agree with card. An Oracle without an available main-face printing returns 422 card_reference_invalid at oracle_ids[n]. other_decks quantities/counts exclude this deck and form the stable baseline for unsaved editor calculations. */
     post: operations["post_decks_deck_id_card_contexts"];
     delete?: never;
     options?: never;
@@ -659,9 +659,9 @@ export interface components {
     DeckSaveRequest: {
       /** @description Backend trims leading/trailing whitespace before validating and saving. The normalized name must contain 1-255 Unicode characters, be nonblank, and contain no NUL, CR, LF, vertical tab, form feed, NEL, U+2028 or U+2029. Normalized-length and internal-line-break validation remains authoritative on the backend; no raw maxLength is imposed. */
       name: string;
-      /** @description Null means no configured cover. Otherwise the backend resolves this printing UUID and requires its Oracle identity to exist in one of the submitted sections. Missing/unsupported references and a cover absent from the submitted deck fail the whole request. The saved response may choose a different display printing of the same Oracle card. */
-      cover_printing_uuid: string | null;
-      /** @description Each section type may occur at most once. Missing section types are treated as empty; an empty commander is valid. The backend merges cards by resolved Oracle identity within each section, checks the merged quantity upper bound, and validates commander eligibility. Submit all intended contents; validation failure never causes a partial save. */
+      /** @description Null means no configured cover. Otherwise this Oracle ID must identify a card in one of the submitted sections. Invalid references or a cover outside the deck fail the whole save. */
+      cover_oracle_id: string | null;
+      /** @description Each section type may occur at most once. Missing section types are treated as empty; an empty commander is valid. The backend merges cards by Oracle identity within each section, checks the merged quantity upper bound, and validates commander eligibility. Submit all intended contents; validation failure never causes a partial save. */
       sections: components["schemas"]["DeckSectionRequest"][];
     };
     DeckSectionRequest: {
@@ -671,7 +671,7 @@ export interface components {
     };
     DeckSaveCardRequest: {
       /** Format: uuid */
-      printing_uuid: string;
+      oracle_id: string;
       quantity: number;
     };
     DeckCodeRequest: {
@@ -679,8 +679,8 @@ export interface components {
       source_text: string;
     };
     DeckContextsRequest: {
-      /** @description 1-200 distinct canonical printing UUIDs. Uniqueness is case-insensitive on the backend; uniqueItems covers exact duplicates only. Any invalid, unsupported or missing reference fails the entire batch. */
-      printing_uuids: string[];
+      /** @description 1-200 distinct canonical Oracle IDs. Uniqueness is case-insensitive on the backend; uniqueItems covers exact duplicates only. An Oracle without an available main-face printing fails the entire batch. */
+      oracle_ids: string[];
     };
     DeckIdentityResponse: {
       deck_id: string;
@@ -733,11 +733,9 @@ export interface components {
     };
     DeckEditContextResponse: {
       /** Format: uuid */
-      requested_printing_uuid: string;
-      /** Format: uuid */
       printing_uuid: string;
       /** Format: uuid */
-      readonly oracle_id: string;
+      oracle_id: string;
       card: components["schemas"]["CardSummaryResponse"];
       /** @enum {string} */
       type_group:
@@ -757,7 +755,7 @@ export interface components {
       faces: components["schemas"]["CardFaceResponse"][];
     };
     DeckContextsResponse: {
-      /** @description Exactly one item per requested UUID, preserving request order, including requested_printing_uuid for correlation. Multiple requests may resolve to the same final representative; the final printing UUIDs are not required to be unique. */
+      /** @description Exactly one item per requested Oracle ID, preserving request order. Each item includes that oracle_id and its backend-selected display printing. */
       items: components["schemas"]["DeckEditContextResponse"][];
     };
     DeckExceptionResponse: {
@@ -812,7 +810,7 @@ export interface components {
       deck_id: string;
       name: string;
       source_text: string;
-      cover_printing_uuid: string | null;
+      cover_oracle_id: string | null;
       /** Format: date-time */
       created_at: string;
       /** Format: date-time */
@@ -877,11 +875,8 @@ export interface components {
     };
     ParsedDeckCardResponse: {
       /** Format: uuid */
-      printing_uuid: string;
-      /** Format: uuid */
-      readonly oracle_id: string;
+      oracle_id: string;
       quantity: number;
-      card: components["schemas"]["CardSummaryResponse"];
     };
     ParsedDeckSectionResponse: {
       /** @enum {string} */

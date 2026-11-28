@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"sort"
 	"strings"
 
@@ -23,30 +22,17 @@ type deckTagRow struct {
 }
 
 type deckNameRow struct {
-	MatchedName string  `db:"matched_name"`
-	Name        string  `db:"canonical_name"`
-	OracleID    *string `db:"oracle_id"`
+	MatchedName     string  `db:"matched_name"`
+	Name            string  `db:"canonical_name"`
+	OracleID        *string `db:"oracle_id"`
+	CommanderLeader bool    `db:"commander_leader"`
 }
 
-const deckNamesQuery = `SELECT name AS matched_name,name AS canonical_name,NULLIF(oracle_id,'') AS oracle_id
+const deckNamesQuery = `SELECT name AS matched_name,name AS canonical_name,NULLIF(oracle_id,'') AS oracle_id,commander_leader
  FROM mtgnissa_card WHERE face_index IN (-1,0) AND name IN (?)
  UNION
- SELECT face_name AS matched_name,name AS canonical_name,NULLIF(oracle_id,'') AS oracle_id
+ SELECT face_name AS matched_name,name AS canonical_name,NULLIF(oracle_id,'') AS oracle_id,commander_leader
  FROM mtgnissa_card WHERE face_index IN (-1,0) AND face_name IN (?)`
-
-// DeckReferences resolves only valid main-face printing IDs without replacing their identities.
-func (s *CardStore) DeckReferences(ctx context.Context, ids []string) (map[string]model.DeckCardData, error) {
-	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	result, err := deckCardsByPrinting(ctx, tx, ids)
-	if err != nil {
-		return nil, err
-	}
-	return result, tx.Commit()
-}
 
 // DeckPrintings reads candidate identities and dates in the active Card DB snapshot.
 func (s *CardTx) DeckPrintings(ctx context.Context, oracles []string) ([]model.DeckPrinting, error) {
@@ -136,7 +122,7 @@ func (s *CardTx) DeckTags(ctx context.Context, oracles []string) (map[string][]s
 	return result, nil
 }
 
-// DeckNames matches English card and main-face names while retaining canonical names.
+// DeckNames matches English names and reads canonical names, Oracle identities, and main-face commander eligibility.
 func (s *CardStore) DeckNames(ctx context.Context, names []string) ([]model.DeckName, error) {
 	result := []model.DeckName{}
 	for start := 0; start < len(names); start += 500 {
@@ -150,7 +136,7 @@ func (s *CardStore) DeckNames(ctx context.Context, names []string) ([]model.Deck
 			return nil, err
 		}
 		for _, row := range rows {
-			result = append(result, model.DeckName{MatchedName: row.MatchedName, Name: row.Name, OracleID: row.OracleID})
+			result = append(result, model.DeckName{MatchedName: row.MatchedName, Name: row.Name, OracleID: row.OracleID, CommanderLeader: row.CommanderLeader})
 		}
 	}
 	return result, nil

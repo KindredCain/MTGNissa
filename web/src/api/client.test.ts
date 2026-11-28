@@ -4,7 +4,7 @@ import { setupServer } from "msw/node";
 import { api, ApiError, create_idempotent_post, query_string } from "./client";
 import { EditingSession, get_contexts } from "../decks/contexts";
 import { QueryClient } from "@tanstack/react-query";
-import { uuid } from "../test/fixtures";
+import { context, uuid } from "../test/fixtures";
 const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => server.resetHandlers());
@@ -138,5 +138,59 @@ describe("API boundary", () => {
     await expect(
       get_contexts(new QueryClient(), "1", session, [uuid(1)]),
     ).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("fetches contexts by Oracle in bounded batches and reuses the session cache", async () => {
+    const client = new QueryClient();
+    const session = new EditingSession();
+    session.activate();
+    const cards = Array.from({ length: 202 }, (_, i) => context(i + 1));
+    const by_oracle = new Map(cards.map((item) => [item.oracle_id, item]));
+    const requests: { oracle_ids: string[] }[] = [];
+    client.setQueryData(session.key("1", cards[0].oracle_id), cards[0]);
+    server.use(
+      http.post("/api/v1/decks/1/card_contexts", async ({ request }) => {
+        const body = (await request.json()) as { oracle_ids: string[] };
+        requests.push(body);
+        return HttpResponse.json({
+          status: 200,
+          data: { items: body.oracle_ids.map((id) => by_oracle.get(id)) },
+          error: null,
+          request_id: "test",
+        });
+      }),
+    );
+    const ids = cards.map((item) => item.oracle_id);
+    const result = await get_contexts(client, "1", session, [...ids, ids[1]]);
+    expect(requests).toEqual([
+      { oracle_ids: ids.slice(1, 201) },
+      { oracle_ids: ids.slice(201) },
+    ]);
+    expect(result.size).toBe(202);
+    expect(result.get(ids[1])?.printing_uuid).toBe(uuid(2));
+    await get_contexts(client, "1", session, ids);
+    expect(requests).toHaveLength(2);
+    client.clear();
+  });
+
+  it("rejects reordered Oracle contexts before caching the batch", async () => {
+    const client = new QueryClient();
+    const session = new EditingSession();
+    session.activate();
+    server.use(
+      http.post("/api/v1/decks/1/card_contexts", () =>
+        HttpResponse.json({
+          status: 200,
+          data: { items: [context(2), context(1)] },
+          error: null,
+          request_id: "test",
+        }),
+      ),
+    );
+    await expect(
+      get_contexts(client, "1", session, [uuid(1001), uuid(1002)]),
+    ).rejects.toBeInstanceOf(ApiError);
+    expect(client.getQueryData(session.key("1", uuid(1001)))).toBeUndefined();
+    client.clear();
   });
 });

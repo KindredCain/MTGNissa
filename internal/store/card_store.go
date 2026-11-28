@@ -227,22 +227,25 @@ func readPrinting(ctx context.Context, tx *sqlx.Tx, id string) ([]faceRow, error
 	return rows, nil
 }
 
-// Printing resolves a canonical language printing and its complete face data.
-func (s *CardStore) Printing(ctx context.Context, id string) (model.CardSummary, []model.CardFace, error) {
+// Summary reads one main-face language printing's display and personal-reference metadata.
+func (s *CardStore) Summary(ctx context.Context, id string) (model.CardSummary, error) {
 	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		return model.CardSummary{}, nil, err
+		return model.CardSummary{}, err
 	}
 	defer tx.Rollback()
-	rows, err := readPrinting(ctx, tx, id)
-	if err != nil {
-		return model.CardSummary{}, nil, err
+	var rows []faceRow
+	if err := tx.SelectContext(ctx, &rows, summaryQuery+" WHERE p.uuid=?", id); err != nil {
+		return model.CardSummary{}, err
 	}
-	card, faces := summarize(rows)
+	if len(rows) == 0 {
+		return model.CardSummary{}, apperror.New(apperror.CodeCardNotFound, "card printing not found or not a main-face entry")
+	}
+	card, _ := summarize(rows)
 	if err := tx.Commit(); err != nil {
-		return model.CardSummary{}, nil, err
+		return model.CardSummary{}, err
 	}
-	return card, faces, nil
+	return card, nil
 }
 
 // Summaries resolves canonical printing summaries and all their faces in batches.

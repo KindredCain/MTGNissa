@@ -71,17 +71,17 @@ describe("unsaved deck editing", () => {
   it("retains a zero-quantity cover until removal and normalizes the save payload", () => {
     const editor = create_editor(deck());
     editor.getState().quantity("mainboard", uuid(1001), -2);
-    expect(editor.getState().deck.cover_printing_uuid).toBe(uuid(1));
+    expect(editor.getState().deck.cover_oracle_id).toBe(uuid(1001));
     const payload = deck_save(editor.getState().deck);
-    expect(payload.cover_printing_uuid).toBeNull();
+    expect(payload.cover_oracle_id).toBeNull();
     expect(payload.sections[1].cards).toEqual([]);
-    expect(JSON.stringify(payload)).not.toContain("oracle_id");
+    expect(JSON.stringify(payload)).not.toContain("printing_uuid");
     expect(payload).not.toHaveProperty("source_text");
     editor.getState().quantity("mainboard", uuid(1001), 1);
-    expect(editor.getState().serialize().cover_printing_uuid).toBe(uuid(1));
+    expect(editor.getState().serialize().cover_oracle_id).toBe(uuid(1001));
     editor.getState().quantity("mainboard", uuid(1001), -1);
     editor.getState().remove_zero();
-    expect(editor.getState().deck.cover_printing_uuid).toBeNull();
+    expect(editor.getState().deck.cover_oracle_id).toBeNull();
   });
   it("retains the selected cover while its oracle remains in any section", () => {
     const initial = deck();
@@ -100,13 +100,13 @@ describe("unsaved deck editing", () => {
     editor.getState().quantity("mainboard", uuid(1001), -2);
     editor.getState().remove_zero();
     editor.getState().name("仍保留封面");
-    expect(editor.getState().deck.cover_printing_uuid).toBe(uuid(1));
-    expect(editor.getState().serialize().cover_printing_uuid).toBe(uuid(1));
+    expect(editor.getState().deck.cover_oracle_id).toBe(uuid(1001));
+    expect(editor.getState().serialize().cover_oracle_id).toBe(uuid(1001));
     editor.getState().quantity("maybeboard", uuid(1001), -1);
-    expect(editor.getState().deck.cover_printing_uuid).toBe(uuid(1));
-    expect(editor.getState().serialize().cover_printing_uuid).toBeNull();
+    expect(editor.getState().deck.cover_oracle_id).toBe(uuid(1001));
+    expect(editor.getState().serialize().cover_oracle_id).toBeNull();
     editor.getState().remove_zero();
-    expect(editor.getState().deck.cover_printing_uuid).toBeNull();
+    expect(editor.getState().deck.cover_oracle_id).toBeNull();
   });
   it("preserves the current name when parsing returns no name", () => {
     const editor = create_editor(deck());

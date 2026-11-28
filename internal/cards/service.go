@@ -61,7 +61,7 @@ func (s *Service) Adjust(ctx context.Context, id, finish string, delta int, key 
 	}
 	fingerprint := fmt.Sprintf("POST /api/v1/cards/%s/collection_adjustments|%s|%d", id, finish, delta)
 	deduplicated, err := s.intents.Do(ctx, key, fingerprint, func() error {
-		card, _, err := s.cards.Printing(ctx, id)
+		card, err := s.cards.Summary(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -85,7 +85,7 @@ func (s *Service) Adjust(ctx context.Context, id, finish string, delta int, key 
 	if err != nil {
 		return model.CollectionState{}, false, safeError(err)
 	}
-	card, _, err := s.cards.Printing(ctx, id)
+	card, err := s.cards.Summary(ctx, id)
 	if err != nil {
 		return model.CollectionState{}, deduplicated, safeError(err)
 	}
@@ -102,7 +102,7 @@ func (s *Service) Adjust(ctx context.Context, id, finish string, delta int, key 
 func (s *Service) SetWishlist(ctx context.Context, id string, included bool, key string) (model.CardSummary, bool, bool, error) {
 	fingerprint := fmt.Sprintf("POST /api/v1/cards/%s/wishlist_state|%t", id, included)
 	deduplicated, err := s.intents.Do(ctx, key, fingerprint, func() error {
-		card, _, err := s.cards.Printing(ctx, id)
+		card, err := s.cards.Summary(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -122,7 +122,7 @@ func (s *Service) SetWishlist(ctx context.Context, id string, included bool, key
 	if err != nil {
 		return model.CardSummary{}, false, false, safeError(err)
 	}
-	card, _, err := s.cards.Printing(ctx, id)
+	card, err := s.cards.Summary(ctx, id)
 	if err != nil {
 		return model.CardSummary{}, false, deduplicated, safeError(err)
 	}

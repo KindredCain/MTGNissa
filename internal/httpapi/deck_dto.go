@@ -13,9 +13,9 @@ type deckNameRequest struct {
 }
 
 type deckSaveRequest struct {
-	Name              *string               `json:"name"`
-	CoverPrintingUUID json.RawMessage       `json:"cover_printing_uuid"`
-	Sections          *[]deckSectionRequest `json:"sections"`
+	Name          *string               `json:"name"`
+	CoverOracleID json.RawMessage       `json:"cover_oracle_id"`
+	Sections      *[]deckSectionRequest `json:"sections"`
 }
 
 type deckSectionRequest struct {
@@ -24,8 +24,8 @@ type deckSectionRequest struct {
 }
 
 type deckSaveCardRequest struct {
-	PrintingUUID *string `json:"printing_uuid"`
-	Quantity     *int64  `json:"quantity"`
+	OracleID *string `json:"oracle_id"`
+	Quantity *int64  `json:"quantity"`
 }
 
 type deckCodeRequest struct {
@@ -33,7 +33,7 @@ type deckCodeRequest struct {
 }
 
 type deckContextsRequest struct {
-	PrintingUUIDs *[]string `json:"printing_uuids"`
+	OracleIDs *[]string `json:"oracle_ids"`
 }
 
 type deckIdentityResponse struct {
@@ -69,13 +69,8 @@ type deckContextResponse struct {
 	Statistics         deckStatisticsResponse `json:"statistics"`
 }
 
-type deckEditContextResponse struct {
-	RequestedPrintingUUID string `json:"requested_printing_uuid"`
-	deckContextResponse
-}
-
 type deckContextsResponse struct {
-	Items []deckEditContextResponse `json:"items"`
+	Items []deckContextResponse `json:"items"`
 }
 
 type deckExceptionResponse struct {
@@ -110,14 +105,14 @@ type deckSummaryResponse struct {
 }
 
 type deckDetailResponse struct {
-	DeckID            string                `json:"deck_id"`
-	Name              string                `json:"name"`
-	SourceText        string                `json:"source_text"`
-	CoverPrintingUUID *string               `json:"cover_printing_uuid"`
-	CreatedAt         time.Time             `json:"created_at"`
-	UpdatedAt         time.Time             `json:"updated_at"`
-	Sections          []deckSectionResponse `json:"sections"`
-	Summary           deckSummaryResponse   `json:"summary"`
+	DeckID        string                `json:"deck_id"`
+	Name          string                `json:"name"`
+	SourceText    string                `json:"source_text"`
+	CoverOracleID *string               `json:"cover_oracle_id"`
+	CreatedAt     time.Time             `json:"created_at"`
+	UpdatedAt     time.Time             `json:"updated_at"`
+	Sections      []deckSectionResponse `json:"sections"`
+	Summary       deckSummaryResponse   `json:"summary"`
 }
 
 type deckSectionCountsResponse struct {
@@ -179,10 +174,8 @@ type deckNameSuggestionsResponse struct {
 }
 
 type parsedDeckCardResponse struct {
-	PrintingUUID string              `json:"printing_uuid"`
-	OracleID     string              `json:"oracle_id"`
-	Quantity     uint64              `json:"quantity"`
-	Card         cardSummaryResponse `json:"card"`
+	OracleID string `json:"oracle_id"`
+	Quantity uint64 `json:"quantity"`
 }
 
 type parsedDeckSectionResponse struct {
@@ -212,7 +205,7 @@ func newDeckTotals(totals model.DeckExceptionTotals) deckExceptionTotalsResponse
 }
 
 func newDeckDetail(detail model.DeckDetail) deckDetailResponse {
-	result := deckDetailResponse{DeckID: strconv.FormatUint(detail.ID, 10), Name: detail.Name, SourceText: detail.SourceText, CoverPrintingUUID: detail.CoverPrintingUUID,
+	result := deckDetailResponse{DeckID: strconv.FormatUint(detail.ID, 10), Name: detail.Name, SourceText: detail.SourceText, CoverOracleID: detail.CoverOracleID,
 		CreatedAt: detail.CreatedAt.UTC(), UpdatedAt: detail.UpdatedAt.UTC(), Sections: []deckSectionResponse{},
 		Summary: deckSummaryResponse{CountedTotal: detail.Summary.CountedTotal, CollectionRate: detail.Summary.CollectionRate, Shortage: newDeckTotals(detail.Summary.Shortage), DeckUsage: newDeckTotals(detail.Summary.DeckUsage)}}
 	for _, section := range detail.Sections {
@@ -261,11 +254,7 @@ func newParsedDeck(parsed model.ParsedDeck) parsedDeckResponse {
 	for _, section := range parsed.Sections {
 		row := parsedDeckSectionResponse{Type: section.Type, Cards: []parsedDeckCardResponse{}}
 		for _, item := range section.Cards {
-			oracle := ""
-			if item.Card.OracleID != nil {
-				oracle = *item.Card.OracleID
-			}
-			row.Cards = append(row.Cards, parsedDeckCardResponse{PrintingUUID: item.Card.PrintingUUID, OracleID: oracle, Quantity: item.Quantity, Card: newCardSummary(item.Card)})
+			row.Cards = append(row.Cards, parsedDeckCardResponse{OracleID: item.OracleID, Quantity: item.Quantity})
 		}
 		result.Sections = append(result.Sections, row)
 	}

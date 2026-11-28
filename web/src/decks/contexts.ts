@@ -59,8 +59,8 @@ export class EditingSession {
     return ["deck_context", deck_id, this.id] as const;
   }
 
-  key(deck_id: string, kind: "printing" | "oracle", id: string) {
-    return [...this.prefix(deck_id), kind, id] as const;
+  key(deck_id: string, oracle_id: string) {
+    return [...this.prefix(deck_id), oracle_id] as const;
   }
 
   async run<T>(work: () => Promise<T>): Promise<T> {
@@ -80,19 +80,19 @@ export async function get_contexts(
   client: QueryClient,
   deck_id: string,
   session: EditingSession,
-  uuids: string[],
+  oracle_ids: string[],
 ) {
   session.assert_active();
-  const unique = [...new Set(uuids)],
+  const unique = [...new Set(oracle_ids)],
     missing = unique.filter(
-      (uuid) => !client.getQueryData(session.key(deck_id, "printing", uuid)),
+      (oracle_id) => !client.getQueryData(session.key(deck_id, oracle_id)),
     );
   for (let offset = 0; offset < missing.length; offset += 200) {
     const batch = missing.slice(offset, offset + 200),
       response = await session.run(() =>
         api.post(
           "/api/v1/decks/{deck_id}/card_contexts",
-          { printing_uuids: batch },
+          { oracle_ids: batch },
           { path: { deck_id } },
         ),
       );
@@ -101,7 +101,7 @@ export async function get_contexts(
       response.items.length !== batch.length ||
       response.items.some(
         (item, index) =>
-          item.requested_printing_uuid !== batch[index] ||
+          item.oracle_id !== batch[index] ||
           item.printing_uuid !== item.card.printing_uuid ||
           item.oracle_id !== item.card.oracle_id,
       )
@@ -111,22 +111,14 @@ export async function get_contexts(
         "卡牌上下文不完整，未修改当前卡组。",
       );
     response.items.forEach((item) => {
-      client.setQueryData(
-        session.key(deck_id, "printing", item.requested_printing_uuid),
-        item,
-      );
-      client.setQueryData(
-        session.key(deck_id, "printing", item.printing_uuid),
-        item,
-      );
-      client.setQueryData(session.key(deck_id, "oracle", item.oracle_id), item);
+      client.setQueryData(session.key(deck_id, item.oracle_id), item);
     });
   }
   return new Map(
-    unique.map((uuid) => [
-      uuid,
+    unique.map((oracle_id) => [
+      oracle_id,
       client.getQueryData<DTO<"DeckContextResponse">>(
-        session.key(deck_id, "printing", uuid),
+        session.key(deck_id, oracle_id),
       )!,
     ]),
   );

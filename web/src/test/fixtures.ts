@@ -89,7 +89,7 @@ export function deck(): DTO<"DeckDetailResponse"> {
     deck_id: "1",
     name: "测试卡组",
     source_text: "About\nName 测试卡组\n\nDeck\n2 Test Card 1",
-    cover_printing_uuid: uuid(1),
+    cover_oracle_id: uuid(1001),
     created_at: "2026-10-09T04:00:00Z",
     updated_at: "2026-10-09T04:00:00Z",
     sections: [

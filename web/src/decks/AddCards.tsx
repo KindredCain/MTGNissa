@@ -12,7 +12,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useStore } from "zustand";
-import { api, type DTO } from "../api/client";
+import { api, ApiError, type DTO } from "../api/client";
 import { Modal, validation_error } from "../ui/feedback";
 import { LoadMore } from "../ui/controls";
 import { context_card } from "./model";
@@ -299,18 +299,15 @@ function Candidate({
   const add = useMutation({
     mutationFn: (quantity: number) =>
       session.run_task("add", task_key, async () => {
-        const cached = item.card.oracle_id
-          ? client.getQueryData<DTO<"DeckContextResponse">>(
-              session.key(deck_id, "oracle", item.card.oracle_id),
-            )
-          : undefined;
-        const context =
-          cached ??
-          (
-            await get_contexts(client, deck_id, session, [
-              item.card.printing_uuid,
-            ])
-          ).get(item.card.printing_uuid)!;
+        const oracle_id = item.card.oracle_id;
+        if (!oracle_id)
+          throw new ApiError(
+            "invalid_response",
+            "卡牌缺少逻辑身份，未修改当前卡组。",
+          );
+        const context = (
+          await get_contexts(client, deck_id, session, [oracle_id])
+        ).get(oracle_id)!;
         session.assert_active();
         const error = editor
           .getState()

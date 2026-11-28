@@ -25,7 +25,15 @@ type Service struct {
 	pageSize int
 }
 
+type missingDeckOracleError struct {
+	OracleID string
+}
+
 var sectionOrder = []string{"commander", "mainboard", "sideboard", "maybeboard"}
+
+func (e *missingDeckOracleError) Error() string {
+	return fmt.Sprintf("deck Oracle %s has no available printing", e.OracleID)
+}
 
 // NewService creates the deck API with shared Card DB access and App DB transactions.
 func NewService(cards *store.CardStore, app *store.AppTransactions, intents *idempotency.Cache, pageSize int) *Service {
@@ -179,36 +187,40 @@ func (s *Service) Delete(ctx context.Context, id uint64) error {
 	return safeError(err)
 }
 
-// Save resolves all submitted printings before atomically replacing a locked definition.
+// Save validates logical card identities before atomically replacing a locked definition.
 func (s *Service) Save(ctx context.Context, id uint64, input model.DeckSave) (model.DeckDetail, error) {
 	name, err := normalizeName(input.Name)
 	if err != nil {
 		return model.DeckDetail{}, err
 	}
 	ids := []string{}
+	seen := map[string]bool{}
 	for _, section := range input.Sections {
 		for _, card := range section.Cards {
-			ids = append(ids, card.PrintingUUID)
+			oracle := strings.ToLower(card.OracleID)
+			if !seen[oracle] {
+				ids = append(ids, oracle)
+				seen[oracle] = true
+			}
 		}
 	}
-	if input.CoverPrintingUUID != nil {
-		ids = append(ids, *input.CoverPrintingUUID)
+	if input.CoverOracleID != nil {
+		oracle := strings.ToLower(*input.CoverOracleID)
+		if !seen[oracle] {
+			ids = append(ids, oracle)
+		}
 	}
-	refs, err := s.cards.DeckReferences(ctx, uniqueStrings(ids))
+	personal, err := s.personal(ctx, id, ids)
 	if err != nil {
 		return model.DeckDetail{}, safeError(err)
 	}
-	next, err := normalizeSave(id, name, input, refs)
+	data, err := s.display(ctx, ids, personal.PrintingStates, false)
+	if err != nil {
+		return model.DeckDetail{}, saveReferenceError(err, input)
+	}
+	next, err := normalizeSave(id, name, input, data)
 	if err != nil {
 		return model.DeckDetail{}, err
-	}
-	personal, err := s.personal(ctx, id, deckOracles([]model.SavedDeck{next}))
-	if err != nil {
-		return model.DeckDetail{}, safeError(err)
-	}
-	data, err := s.display(ctx, deckOracles([]model.SavedDeck{next}), personal.PrintingStates, false)
-	if err != nil {
-		return model.DeckDetail{}, safeError(err)
 	}
 	next.SourceText = standardCode(next, data)
 	if err := validateCode(next.SourceText); err != nil {
@@ -239,33 +251,36 @@ func (s *Service) CardContexts(ctx context.Context, id uint64, ids []string) ([]
 	if _, err := s.identity(ctx, id); err != nil {
 		return nil, safeError(err)
 	}
-	refs, err := s.cards.DeckReferences(ctx, ids)
+	oracles := make([]string, len(ids))
+	for i, oracle := range ids {
+		oracles[i] = strings.ToLower(oracle)
+	}
+	personal, current, err := s.personalWithCurrent(ctx, id, oracles)
 	if err != nil {
 		return nil, safeError(err)
 	}
-	oracles := []string{}
-	for i, requested := range ids {
-		oracle, err := resolveReference(refs, requested, fmt.Sprintf("printing_uuids[%d]", i))
-		if err != nil {
-			return nil, err
-		}
-		oracles = append(oracles, oracle)
-	}
-	personal, current, err := s.personalWithCurrent(ctx, id, uniqueStrings(oracles))
+	data, err := s.display(ctx, oracles, personal.PrintingStates, true)
 	if err != nil {
-		return nil, safeError(err)
-	}
-	data, err := s.display(ctx, uniqueStrings(oracles), personal.PrintingStates, true)
-	if err != nil {
-		return nil, safeError(err)
+		return nil, contextReferenceError(err, oracles)
 	}
 	result := make([]model.DeckEditCardContext, 0, len(ids))
-	for i, oracle := range oracles {
+	for _, oracle := range oracles {
 		item := editContext(data[oracle], personal, current, oracle)
-		item.RequestedPrintingUUID = ids[i]
 		result = append(result, item)
 	}
 	return result, nil
+}
+
+func contextReferenceError(err error, oracles []string) error {
+	var missing *missingDeckOracleError
+	if errors.As(err, &missing) {
+		for i, oracle := range oracles {
+			if oracle == missing.OracleID {
+				return invalidCardReference(fmt.Sprintf("oracle_ids[%d]", i))
+			}
+		}
+	}
+	return safeError(err)
 }
 
 // SearchCards returns matched printing previews without selecting personal deck versions.
@@ -453,7 +468,7 @@ func (s *Service) listCovers(ctx context.Context, oracles []string, states map[s
 	return result, err
 }
 
-func normalizeSave(id uint64, name string, input model.DeckSave, refs map[string]model.DeckCardData) (model.SavedDeck, error) {
+func normalizeSave(id uint64, name string, input model.DeckSave, data map[string]model.DeckCardData) (model.SavedDeck, error) {
 	result := model.SavedDeck{ID: id, Name: name, Cards: []model.SavedDeckCard{}}
 	merged := map[[2]string]model.SavedDeckCard{}
 	sections := map[string]bool{}
@@ -467,13 +482,13 @@ func normalizeSave(id uint64, name string, input model.DeckSave, refs map[string
 		}
 		sections[section.Type] = true
 		for j, card := range section.Cards {
-			card.PrintingUUID = strings.ToLower(card.PrintingUUID)
-			field := fmt.Sprintf("sections[%d].cards[%d].printing_uuid", i, j)
-			oracle, err := resolveReference(refs, card.PrintingUUID, field)
-			if err != nil {
-				return result, err
+			oracle := strings.ToLower(card.OracleID)
+			field := fmt.Sprintf("sections[%d].cards[%d].oracle_id", i, j)
+			ref, exists := data[oracle]
+			if !exists {
+				return result, invalidCardReference(field)
 			}
-			if section.Type == "commander" && !refs[card.PrintingUUID].CommanderLeader {
+			if section.Type == "commander" && !ref.CommanderLeader {
 				return result, fieldError(field, "commander_card_not_eligible")
 			}
 			key := [2]string{section.Type, oracle}
@@ -481,20 +496,20 @@ func normalizeSave(id uint64, name string, input model.DeckSave, refs map[string
 			if card.Quantity == 0 || card.Quantity > math.MaxUint32 || old.Quantity > math.MaxUint32-card.Quantity {
 				return result, fieldError(fmt.Sprintf("sections[%d].cards[%d].quantity", i, j), "quantity_out_of_range")
 			}
-			merged[key] = model.SavedDeckCard{Section: section.Type, OracleID: oracle, Quantity: old.Quantity + card.Quantity, Name: refs[card.PrintingUUID].Card.Name}
+			merged[key] = model.SavedDeckCard{Section: section.Type, OracleID: oracle, Quantity: old.Quantity + card.Quantity, Name: ref.Card.Name}
 		}
 	}
-	if input.CoverPrintingUUID != nil {
-		oracle, err := resolveReference(refs, *input.CoverPrintingUUID, "cover_printing_uuid")
-		if err != nil {
-			return result, err
+	if input.CoverOracleID != nil {
+		oracle := strings.ToLower(*input.CoverOracleID)
+		if _, exists := data[oracle]; !exists {
+			return result, invalidCardReference("cover_oracle_id")
 		}
 		found := false
 		for key := range merged {
 			found = found || key[1] == oracle
 		}
 		if !found {
-			return result, fieldError("cover_printing_uuid", "cover_card_not_in_deck")
+			return result, fieldError("cover_oracle_id", "cover_card_not_in_deck")
 		}
 		result.CoverOracleID = &oracle
 	}
@@ -527,15 +542,25 @@ func sameDefinition(a, b model.SavedDeck) bool {
 	return true
 }
 
-func resolveReference(refs map[string]model.DeckCardData, id, field string) (string, error) {
-	card, ok := refs[strings.ToLower(id)]
-	if !ok {
-		return "", apperror.WithDetails(apperror.CodeCardReferenceInvalid, "card printing is unavailable", []apperror.Detail{{Field: field, Reason: "card_reference_invalid"}})
+func invalidCardReference(field string) error {
+	return apperror.WithDetails(apperror.CodeCardReferenceInvalid, "deck card reference is unavailable", []apperror.Detail{{Field: field, Reason: "card_reference_invalid"}})
+}
+
+func saveReferenceError(err error, input model.DeckSave) error {
+	var missing *missingDeckOracleError
+	if errors.As(err, &missing) {
+		for i, section := range input.Sections {
+			for j, card := range section.Cards {
+				if strings.ToLower(card.OracleID) == missing.OracleID {
+					return invalidCardReference(fmt.Sprintf("sections[%d].cards[%d].oracle_id", i, j))
+				}
+			}
+		}
+		if input.CoverOracleID != nil && strings.ToLower(*input.CoverOracleID) == missing.OracleID {
+			return invalidCardReference("cover_oracle_id")
+		}
 	}
-	if card.Card.OracleID == nil || *card.Card.OracleID == "" {
-		return "", apperror.WithDetails(apperror.CodeDeckCardNotSupported, "card has no Oracle identity", []apperror.Detail{{Field: field, Reason: "deck_card_not_supported"}})
-	}
-	return *card.Card.OracleID, nil
+	return safeError(err)
 }
 
 func normalizeName(name string) (string, error) {
@@ -621,7 +646,7 @@ func selectDeckPrintings(oracles []string, candidates []model.DeckPrinting, stat
 	for _, oracle := range oracles {
 		row, ok := selected[oracle]
 		if !ok {
-			return nil, fmt.Errorf("deck Oracle %s has no available printing", oracle)
+			return nil, &missingDeckOracleError{OracleID: oracle}
 		}
 		ids = append(ids, row.UUID)
 	}

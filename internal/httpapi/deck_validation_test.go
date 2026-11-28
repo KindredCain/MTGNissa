@@ -12,21 +12,21 @@ import (
 )
 
 func TestDeckSaveRequiredFieldsStrictJSONAndQuantityBounds(t *testing.T) {
-	valid := `{"name":"Empty","cover_printing_uuid":null,"sections":[]}`
+	valid := `{"name":"Empty","cover_oracle_id":null,"sections":[]}`
 	var request deckSaveRequest
 	if err := decodeCardRequest(strings.NewReader(valid), &request); err != nil {
 		t.Fatal(err)
 	}
-	if parsed, err := parseDeckSave(request); err != nil || parsed.Name != "Empty" || parsed.CoverPrintingUUID != nil || parsed.Sections == nil {
+	if parsed, err := parseDeckSave(request); err != nil || parsed.Name != "Empty" || parsed.CoverOracleID != nil || parsed.Sections == nil {
 		t.Fatalf("empty save=%#v error=%v", parsed, err)
 	}
 	for _, raw := range []string{
 		`{"name":"Test","sections":[]}`,
-		`{"cover_printing_uuid":null,"sections":[]}`,
-		`{"name":"Test","cover_printing_uuid":null}`,
-		`{"name":"Test","cover_printing_uuid":null,"sections":[{"type":"commander"}]}`,
-		`{"name":"Test","cover_printing_uuid":null,"sections":[{"type":"custom","cards":[]}]}`,
-		`{"name":"Test","cover_printing_uuid":null,"sections":[{"type":"mainboard","cards":[]},{"type":"mainboard","cards":[]}]}`,
+		`{"cover_oracle_id":null,"sections":[]}`,
+		`{"name":"Test","cover_oracle_id":null}`,
+		`{"name":"Test","cover_oracle_id":null,"sections":[{"type":"commander"}]}`,
+		`{"name":"Test","cover_oracle_id":null,"sections":[{"type":"custom","cards":[]}]}`,
+		`{"name":"Test","cover_oracle_id":null,"sections":[{"type":"mainboard","cards":[]},{"type":"mainboard","cards":[]}]}`,
 	} {
 		var request deckSaveRequest
 		if err := decodeCardRequest(strings.NewReader(raw), &request); err != nil {
@@ -37,10 +37,12 @@ func TestDeckSaveRequiredFieldsStrictJSONAndQuantityBounds(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{
-		`{"name":"Test","cover_printing_uuid":null,"sections":[],"oracle_id":"bad"}`,
+		`{"name":"Test","cover_oracle_id":null,"sections":[],"oracle_id":"bad"}`,
+		`{"name":"Test","cover_printing_uuid":null,"sections":[]}`,
+		`{"name":"Test","cover_oracle_id":null,"sections":[{"type":"mainboard","cards":[{"printing_uuid":"00000000-0000-4000-8000-000000000001","quantity":1}]}]}`,
 		valid + ` {}`,
-		`{"name":1,"cover_printing_uuid":null,"sections":[]}`,
-		`{"name":"Test","cover_printing_uuid":null,"sections":[{"type":"mainboard","cards":[{"printing_uuid":"id","quantity":1.5}]}]}`,
+		`{"name":1,"cover_oracle_id":null,"sections":[]}`,
+		`{"name":"Test","cover_oracle_id":null,"sections":[{"type":"mainboard","cards":[{"oracle_id":"id","quantity":1.5}]}]}`,
 	} {
 		var request deckSaveRequest
 		if err := decodeCardRequest(strings.NewReader(raw), &request); err == nil {
@@ -48,7 +50,7 @@ func TestDeckSaveRequiredFieldsStrictJSONAndQuantityBounds(t *testing.T) {
 		}
 	}
 	for _, quantity := range []int64{-1, 0, 1, 4294967295, 4294967296} {
-		raw := fmt.Sprintf(`{"name":"Test","cover_printing_uuid":null,"sections":[{"type":"mainboard","cards":[{"printing_uuid":"00000000-0000-4000-8000-000000000001","quantity":%d}]}]}`, quantity)
+		raw := fmt.Sprintf(`{"name":"Test","cover_oracle_id":null,"sections":[{"type":"mainboard","cards":[{"oracle_id":"00000000-0000-4000-8000-000000000001","quantity":%d}]}]}`, quantity)
 		var request deckSaveRequest
 		if err := decodeCardRequest(strings.NewReader(raw), &request); err != nil {
 			t.Fatal(err)
@@ -80,11 +82,15 @@ func TestDeckQueryIDsContextBatchesAndBodylessActions(t *testing.T) {
 		}
 	}
 	ids := []string{"00000000-0000-4000-8000-000000000001"}
-	if parsed, err := parseDeckContextIDs(deckContextsRequest{PrintingUUIDs: &ids}); err != nil || len(parsed) != 1 {
+	var oldRequest deckContextsRequest
+	if err := decodeCardRequest(strings.NewReader(`{"printing_uuids":["00000000-0000-4000-8000-000000000001"]}`), &oldRequest); err == nil {
+		t.Fatal("context request accepted the removed printing identity field")
+	}
+	if parsed, err := parseDeckContextIDs(deckContextsRequest{OracleIDs: &ids}); err != nil || len(parsed) != 1 {
 		t.Fatalf("context IDs=%v error=%v", parsed, err)
 	}
 	for _, ids := range [][]string{nil, {}, {"bad"}, {ids[0], ids[0]}, make([]string, 201)} {
-		if _, err := parseDeckContextIDs(deckContextsRequest{PrintingUUIDs: &ids}); err == nil {
+		if _, err := parseDeckContextIDs(deckContextsRequest{OracleIDs: &ids}); err == nil {
 			t.Errorf("accepted invalid context batch %v", ids)
 		}
 	}
@@ -119,6 +125,10 @@ func TestDeckDTOsKeepEmptyArraysNullsFixedKeysAndStringIDs(t *testing.T) {
 	if strings.Contains(string(raw), `"all_decks_quantity"`) || strings.Contains(string(raw), `"exception"`) {
 		t.Fatal("edit context included saved-state-only fields")
 	}
+	raw, err = json.Marshal(newParsedDeck(model.ParsedDeck{Sections: []model.ParsedDeckSection{{Type: "mainboard", Cards: []model.ParsedDeckCard{{OracleID: "oracle", Name: "Internal canonical name", Quantity: 2}}}}}))
+	if err != nil || string(raw) != `{"name":null,"sections":[{"type":"mainboard","cards":[{"oracle_id":"oracle","quantity":2}]}]}` {
+		t.Fatalf("parse response must contain logical entries without display data: %s error=%v", raw, err)
+	}
 }
 
 func TestDeckResponsesKeepEveryFaceWithoutFirstFaceSummaries(t *testing.T) {
@@ -133,7 +143,6 @@ func TestDeckResponsesKeepEveryFaceWithoutFirstFaceSummaries(t *testing.T) {
 	detail := newDeckDetail(model.DeckDetail{Sections: []model.DeckSection{{Cards: []model.DeckCard{{Context: context}}}}})
 	items := []any{
 		newDeckContext(context),
-		deckEditContextResponse{deckContextResponse: newDeckContext(context)},
 		detail.Sections[0].Cards[0],
 		newDeckCandidates(model.DeckCandidatePage{Items: []model.DeckCandidate{{Faces: faces}}}).Items[0],
 	}

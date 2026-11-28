@@ -95,14 +95,7 @@ function Editor({ initial }: { initial: Deck }) {
     session.activate();
     for (const section of initial.sections)
       for (const card of section.cards) {
-        client.setQueryData(
-          session.key(initial.deck_id, "printing", card.printing_uuid),
-          card,
-        );
-        client.setQueryData(
-          session.key(initial.deck_id, "oracle", card.oracle_id),
-          card,
-        );
+        client.setQueryData(session.key(initial.deck_id, card.oracle_id), card);
       }
     return () => {
       session.close();
@@ -176,7 +169,7 @@ function Editor({ initial }: { initial: Deck }) {
           initial.deck_id,
           session,
           parsed.sections.flatMap((section) =>
-            section.cards.map((card) => card.printing_uuid),
+            section.cards.map((card) => card.oracle_id),
           ),
         );
         const sections = section_types.map((type) => ({
@@ -186,7 +179,7 @@ function Editor({ initial }: { initial: Deck }) {
             parsed.sections.find((section) => section.type === type)?.cards ??
             []
           ).map((card) => {
-            const context = contexts.get(card.printing_uuid);
+            const context = contexts.get(card.oracle_id);
             if (!context)
               throw new ApiError(
                 "invalid_response",
@@ -303,7 +296,6 @@ function Editor({ initial }: { initial: Deck }) {
           deck={state.deck}
           editor={locked ? undefined : editor}
           cover_mode={cover}
-          cover_oracle_id={state.cover_oracle_id}
           on_cover={() => setCover(false)}
         />
       </fieldset>

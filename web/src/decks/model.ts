@@ -122,29 +122,25 @@ export function context_card(
     exception: null,
   };
 }
-export function deck_save(
-  deck: Deck,
-  cover_oracle_id = deck.sections
-    .flatMap((section) => section.cards)
-    .find((card) => card.printing_uuid === deck.cover_printing_uuid)?.oracle_id,
-): DTO<"DeckSaveRequest"> {
+export function deck_save(deck: Deck): DTO<"DeckSaveRequest"> {
   return {
     name: deck.name,
-    cover_printing_uuid:
-      cover_oracle_id &&
+    cover_oracle_id:
+      deck.cover_oracle_id &&
       deck.sections.some((section) =>
         section.cards.some(
-          (card) => card.oracle_id === cover_oracle_id && card.quantity > 0,
+          (card) =>
+            card.oracle_id === deck.cover_oracle_id && card.quantity > 0,
         ),
       )
-        ? deck.cover_printing_uuid
+        ? deck.cover_oracle_id
         : null,
     sections: deck.sections.map((section) => ({
       type: section.type,
       cards: section.cards
         .filter((card) => card.quantity > 0)
         .map((card) => ({
-          printing_uuid: card.printing_uuid,
+          oracle_id: card.oracle_id,
           quantity: card.quantity,
         })),
     })),

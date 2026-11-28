@@ -321,10 +321,7 @@ export async function mock_api(page: Page) {
       }
       const body = route.request().postDataJSON() as DTO<"DeckContextsRequest">;
       data = {
-        items: body.printing_uuids.map((id) => ({
-          ...context(id === uuid(2) ? 2 : 1),
-          requested_printing_uuid: id,
-        })),
+        items: body.oracle_ids.map((id) => context(id === uuid(1002) ? 2 : 1)),
       };
     } else if (endpoint.endsWith("/parse_code"))
       data = {
@@ -334,10 +331,8 @@ export async function mock_api(page: Page) {
             type: "mainboard",
             cards: [
               {
-                printing_uuid: uuid(2),
                 oracle_id: uuid(1002),
                 quantity: 3,
-                card: card(2),
               },
             ],
           },
@@ -348,7 +343,7 @@ export async function mock_api(page: Page) {
       state.deck = {
         ...state.deck,
         name: state.save_body!.name,
-        cover_printing_uuid: state.save_body!.cover_printing_uuid,
+        cover_oracle_id: state.save_body!.cover_oracle_id,
       };
       data = state.deck;
     } else if (endpoint.endsWith("/copies")) {

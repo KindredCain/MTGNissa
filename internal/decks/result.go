@@ -84,7 +84,7 @@ func editContext(data model.DeckCardData, personal model.DeckPersonal, current m
 }
 
 func buildDetail(deck model.SavedDeck, data map[string]model.DeckCardData, personal model.DeckPersonal) model.DeckDetail {
-	result := model.DeckDetail{ID: deck.ID, Name: deck.Name, SourceText: deck.SourceText, CreatedAt: deck.CreatedAt, UpdatedAt: deck.UpdatedAt, Sections: []model.DeckSection{}}
+	result := model.DeckDetail{ID: deck.ID, Name: deck.Name, SourceText: deck.SourceText, CoverOracleID: deck.CoverOracleID, CreatedAt: deck.CreatedAt, UpdatedAt: deck.UpdatedAt, Sections: []model.DeckSection{}}
 	current := countedCards(deck)
 	collected := uint64(0)
 	for oracle, quantity := range current {
@@ -118,10 +118,6 @@ func buildDetail(deck model.SavedDeck, data map[string]model.DeckCardData, perso
 			section.Cards = append(section.Cards, card)
 		}
 		result.Sections = append(result.Sections, section)
-	}
-	if deck.CoverOracleID != nil {
-		id := data[*deck.CoverOracleID].Card.PrintingUUID
-		result.CoverPrintingUUID = &id
 	}
 	return result
 }

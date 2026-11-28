@@ -102,20 +102,46 @@ func TestDeckNamesRejectInternalLineBreaksBeforeMutation(t *testing.T) {
 	}
 }
 
+func TestSaveReferenceErrorsUseOriginalOracleAndCoverFields(t *testing.T) {
+	cover := "COVER"
+	input := model.DeckSave{CoverOracleID: &cover, Sections: []model.DeckSaveSection{{Type: "mainboard", Cards: []model.DeckSaveCard{{OracleID: "CARD", Quantity: 1}}}}}
+	for _, test := range []struct {
+		Oracle string
+		Field  string
+	}{
+		{Oracle: "card", Field: "sections[0].cards[0].oracle_id"},
+		{Oracle: "cover", Field: "cover_oracle_id"},
+	} {
+		err := saveReferenceError(&missingDeckOracleError{OracleID: test.Oracle}, input)
+		var appErr *apperror.Error
+		if !errors.As(err, &appErr) || appErr.Code != apperror.CodeCardReferenceInvalid || len(appErr.Details) != 1 || appErr.Details[0].Field != test.Field {
+			t.Fatalf("reference error = %v", err)
+		}
+	}
+}
+
+func TestContextMissingOracleUsesOriginalArrayPosition(t *testing.T) {
+	oracles := []string{"z-first", "a-missing", "b-missing"}
+	_, err := selectDeckPrintings(oracles, []model.DeckPrinting{{UUID: "printing", OracleID: oracles[0]}}, nil)
+	var appErr *apperror.Error
+	if !errors.As(contextReferenceError(err, oracles), &appErr) || appErr.Code != apperror.CodeCardReferenceInvalid || len(appErr.Details) != 1 || appErr.Details[0].Field != "oracle_ids[1]" {
+		t.Fatalf("missing Oracle error = %v", appErr)
+	}
+	if !errors.As(contextReferenceError(errors.New("database unavailable"), oracles), &appErr) || appErr.Code != apperror.CodeDependencyUnavailable {
+		t.Fatalf("dependency error lost: %v", appErr)
+	}
+}
+
 func TestSaveMergesLogicalCardsAndValidatesCoverAndCommander(t *testing.T) {
 	oracle, other := "oracle", "other"
-	legendary := "Legendary Planeswalker — Nissa"
-	ordinary := "Artifact"
-	refs := map[string]model.DeckCardData{
-		"en":    {Card: model.CardSummary{OracleID: &oracle, Name: "Nissa"}, Faces: []model.CardFace{{TypeLine: &legendary}}, CommanderLeader: true},
-		"ja":    {Card: model.CardSummary{OracleID: &oracle, Name: "Nissa"}, Faces: []model.CardFace{{TypeLine: &legendary}}, CommanderLeader: true},
-		"other": {Card: model.CardSummary{OracleID: &other, Name: "Other"}, Faces: []model.CardFace{{TypeLine: &ordinary}}},
-		"null":  {Card: model.CardSummary{Name: "No Oracle"}},
+	data := map[string]model.DeckCardData{
+		oracle: {Card: model.CardSummary{OracleID: &oracle, Name: "Nissa"}, CommanderLeader: true},
+		other:  {Card: model.CardSummary{OracleID: &other, Name: "Other"}},
 	}
-	cover := "ja"
-	input := model.DeckSave{Name: "Example", CoverPrintingUUID: &cover, Sections: []model.DeckSaveSection{{Type: "commander", Cards: []model.DeckSaveCard{{PrintingUUID: "en", Quantity: 1}, {PrintingUUID: "ja", Quantity: 2}}}}}
-	saved, err := normalizeSave(1, "Example", input, refs)
-	if err != nil || len(saved.Cards) != 1 || saved.Cards[0].Quantity != 3 || saved.CoverOracleID == nil || *saved.CoverOracleID != oracle {
+	cover := "ORACLE"
+	input := model.DeckSave{Name: "Example", CoverOracleID: &cover, Sections: []model.DeckSaveSection{{Type: "commander", Cards: []model.DeckSaveCard{{OracleID: oracle, Quantity: 1}, {OracleID: "ORACLE", Quantity: 2}}}}}
+	saved, err := normalizeSave(1, "Example", input, data)
+	if err != nil || len(saved.Cards) != 1 || saved.Cards[0].Quantity != 3 || saved.Cards[0].Name != "Nissa" || saved.CoverOracleID == nil || *saved.CoverOracleID != oracle {
 		t.Fatalf("merged=%#v error=%v", saved, err)
 	}
 	for _, test := range []struct {
@@ -124,26 +150,29 @@ func TestSaveMergesLogicalCardsAndValidatesCoverAndCommander(t *testing.T) {
 		Reason string
 	}{
 		{"missing", apperror.CodeCardReferenceInvalid, "card_reference_invalid"},
-		{"null", apperror.CodeDeckCardNotSupported, "deck_card_not_supported"},
 		{"other", apperror.CodeValidationFailed, "commander_card_not_eligible"},
 	} {
-		bad := model.DeckSave{Sections: []model.DeckSaveSection{{Type: "commander", Cards: []model.DeckSaveCard{{PrintingUUID: test.ID, Quantity: 1}}}}}
-		_, err := normalizeSave(1, "Example", bad, refs)
+		bad := model.DeckSave{Sections: []model.DeckSaveSection{{Type: "commander", Cards: []model.DeckSaveCard{{OracleID: test.ID, Quantity: 1}}}}}
+		_, err := normalizeSave(1, "Example", bad, data)
 		var appErr *apperror.Error
-		if !errors.As(err, &appErr) || appErr.Code != test.Code || len(appErr.Details) != 1 || appErr.Details[0].Reason != test.Reason || appErr.Details[0].Field != "sections[0].cards[0].printing_uuid" {
+		if !errors.As(err, &appErr) || appErr.Code != test.Code || len(appErr.Details) != 1 || appErr.Details[0].Reason != test.Reason || appErr.Details[0].Field != "sections[0].cards[0].oracle_id" {
 			t.Fatalf("%s error=%#v", test.ID, err)
 		}
 	}
 	cover = "other"
-	if _, err := normalizeSave(1, "Example", input, refs); err == nil {
+	if _, err := normalizeSave(1, "Example", input, data); err == nil {
 		t.Fatal("cover outside deck accepted")
 	}
-	input.CoverPrintingUUID = nil
+	cover = "missing"
+	if _, err := normalizeSave(1, "Example", input, data); err == nil {
+		t.Fatal("missing cover Oracle accepted")
+	}
+	input.CoverOracleID = nil
 	input.Sections[0].Cards[0].Quantity = math.MaxUint32
-	if _, err := normalizeSave(1, "Example", input, refs); err == nil {
+	if _, err := normalizeSave(1, "Example", input, data); err == nil {
 		t.Fatal("merged quantity overflow accepted")
 	}
-	if _, err := normalizeSave(1, "Empty", model.DeckSave{}, refs); err != nil {
+	if _, err := normalizeSave(1, "Empty", model.DeckSave{}, data); err != nil {
 		t.Fatalf("empty commander or deck rejected: %v", err)
 	}
 }
@@ -183,8 +212,8 @@ func TestCommanderEligibilityUsesDedicatedFlag(t *testing.T) {
 			if got := statistics(data).CanBeCommander; got != test.Flag {
 				t.Fatalf("statistics commander eligibility = %v, want %v", got, test.Flag)
 			}
-			input := model.DeckSave{Sections: []model.DeckSaveSection{{Type: "commander", Cards: []model.DeckSaveCard{{PrintingUUID: "printing", Quantity: 1}}}}}
-			_, err := normalizeSave(1, "Example", input, map[string]model.DeckCardData{"printing": data})
+			input := model.DeckSave{Sections: []model.DeckSaveSection{{Type: "commander", Cards: []model.DeckSaveCard{{OracleID: oracle, Quantity: 1}}}}}
+			_, err := normalizeSave(1, "Example", input, map[string]model.DeckCardData{oracle: data})
 			if test.Flag {
 				if err != nil {
 					t.Fatalf("eligible commander rejected: %v", err)
@@ -342,6 +371,24 @@ func TestCodeNameFailuresKeepOriginalInputsAndOracleAmbiguity(t *testing.T) {
 	_, lines, issues = parseLines("1 // Back")
 	if len(lines) != 0 || len(issues) != 1 || issues[0].Reason != "card_not_found" {
 		t.Fatalf("empty main name accepted: lines=%+v issues=%+v", lines, issues)
+	}
+}
+
+func TestCodeCommanderEligibilityUsesNameMatchFlagAndOriginalLine(t *testing.T) {
+	_, lines, _ := parseLines("Commander\n1 Leader\nDeck\n2 Other")
+	leader, other := "leader", "other"
+	for _, eligible := range []bool{false, true} {
+		entries, _, issues := resolveCodeLines(lines, []model.DeckName{
+			{MatchedName: "Leader", Name: "Leader", OracleID: &leader, CommanderLeader: eligible},
+			{MatchedName: "Other", Name: "Other", OracleID: &other},
+		})
+		if eligible {
+			if len(issues) != 0 || len(entries) != 2 || entries[0].OracleID != leader {
+				t.Fatalf("eligible logical card rejected: entries=%+v issues=%+v", entries, issues)
+			}
+		} else if len(entries) != 1 || !reflect.DeepEqual(issues, []apperror.Detail{{Line: 2, Reason: "commander_card_not_eligible", Input: "Leader"}}) {
+			t.Fatalf("ineligible line lost: entries=%+v issues=%+v", entries, issues)
+		}
 	}
 }
 

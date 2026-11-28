@@ -270,12 +270,12 @@ test("candidate preview defers personal version selection until first add", asyn
     }),
   );
   await page.route("**/api/v1/decks/1/card_contexts", (route) => {
-    requested.push(route.request().postDataJSON().printing_uuids);
+    requested.push(route.request().postDataJSON().oracle_ids);
     return route.fulfill({
       json: {
         status: 200,
         data: {
-          items: [{ ...selected, requested_printing_uuid: candidate_id }],
+          items: [selected],
         },
         error: null,
         request_id: "test",
@@ -293,10 +293,10 @@ test("candidate preview defers personal version selection until first add", asyn
   const add = modal.getByRole("button", { name: "加入", exact: true });
   await add.click();
   await expect(add).toBeEnabled();
-  expect(requested).toEqual([[candidate_id]]);
+  expect(requested).toEqual([[selected.oracle_id]]);
   await add.click();
   await expect(add).toBeEnabled();
-  expect(requested).toEqual([[candidate_id]]);
+  expect(requested).toEqual([[selected.oracle_id]]);
   await modal.getByRole("button", { name: "×", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "测试卡牌 2，2 张", exact: true }),
@@ -759,7 +759,7 @@ for (const restore of [false, true]) {
         .click();
     await page.getByRole("button", { name: "保存卡组", exact: true }).click();
     await expect(page).toHaveURL("/decks/1");
-    expect(state.save_body?.cover_printing_uuid).toBe(restore ? uuid(1) : null);
+    expect(state.save_body?.cover_oracle_id).toBe(restore ? uuid(1001) : null);
     expect(
       state.save_body?.sections.flatMap((section) => section.cards),
     ).toHaveLength(restore ? 1 : 0);
@@ -804,7 +804,7 @@ for (const outcome of ["success", "failure"] as const) {
               json: {
                 status: 200,
                 data: {
-                  items: [{ ...context(2), requested_printing_uuid: uuid(2) }],
+                  items: [context(2)],
                 },
                 error: null,
                 request_id: "test",
@@ -855,7 +855,7 @@ for (const outcome of ["success", "failure"] as const) {
     await page.getByRole("button", { name: "保存卡组", exact: true }).click();
     await expect(page).toHaveURL("/decks/1");
     const cards = state.save_body?.sections.flatMap((section) => section.cards);
-    expect(cards?.some((card) => card.printing_uuid === uuid(2))).toBe(
+    expect(cards?.some((card) => card.oracle_id === uuid(1002))).toBe(
       outcome === "success",
     );
   });
@@ -898,7 +898,6 @@ for (const outcome of ["success", "failure"] as const) {
             items: [
               {
                 ...context(2, { owned_quantity: first ? 2 : 0 }),
-                requested_printing_uuid: uuid(2),
               },
             ],
           },
@@ -979,7 +978,6 @@ test("reentering the editor refreshes contexts while one session reuses them", a
           items: [
             {
               ...context(2, { owned_quantity: owned }),
-              requested_printing_uuid: uuid(2),
             },
           ],
         },

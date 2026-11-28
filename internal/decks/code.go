@@ -58,27 +58,16 @@ func (s *Service) ParseCode(ctx context.Context, id uint64, source string) (mode
 	}
 	entries, entryLines, nameIssues := resolveCodeLines(lines, resolved)
 	issues = append(issues, nameIssues...)
-	oracles := deckOracles([]model.SavedDeck{{Cards: entries}})
-	personal, err := s.personal(ctx, id, oracles)
-	if err != nil {
-		return model.ParsedDeck{}, safeError(err)
-	}
-	data, err := s.display(ctx, oracles, personal.PrintingStates, false)
-	if err != nil {
-		return model.ParsedDeck{}, safeError(err)
-	}
-	merged := map[[2]string]uint64{}
+	merged := map[[2]string]model.SavedDeckCard{}
 	for i, card := range entries {
 		line := entryLines[i]
-		if card.Section == "commander" && !data[card.OracleID].CommanderLeader {
-			issues = append(issues, apperror.Detail{Line: line.Line, Reason: "commander_card_not_eligible", Input: line.Name})
-		}
 		key := [2]string{card.Section, card.OracleID}
-		if merged[key] > math.MaxUint32-card.Quantity {
+		if merged[key].Quantity > math.MaxUint32-card.Quantity {
 			issues = append(issues, apperror.Detail{Line: line.Line, Reason: "quantity_out_of_range", Input: line.Name})
 			continue
 		}
-		merged[key] += card.Quantity
+		card.Quantity += merged[key].Quantity
+		merged[key] = card
 	}
 	if len(issues) > 0 {
 		sort.SliceStable(issues, func(i, j int) bool {
@@ -89,17 +78,17 @@ func (s *Service) ParseCode(ctx context.Context, id uint64, source string) (mode
 	result := model.ParsedDeck{Name: name, Sections: []model.ParsedDeckSection{}}
 	for _, kind := range sectionOrder {
 		section := model.ParsedDeckSection{Type: kind, Cards: []model.ParsedDeckCard{}}
-		for key, quantity := range merged {
+		for key, card := range merged {
 			if key[0] == kind {
-				section.Cards = append(section.Cards, model.ParsedDeckCard{Card: data[key[1]].Card, Quantity: quantity})
+				section.Cards = append(section.Cards, model.ParsedDeckCard{OracleID: card.OracleID, Name: card.Name, Quantity: card.Quantity})
 			}
 		}
 		sort.Slice(section.Cards, func(i, j int) bool {
-			a, b := section.Cards[i].Card, section.Cards[j].Card
+			a, b := section.Cards[i], section.Cards[j]
 			if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
 				return c < 0
 			}
-			return a.PrintingUUID < b.PrintingUUID
+			return a.OracleID < b.OracleID
 		})
 		result.Sections = append(result.Sections, section)
 	}
@@ -117,6 +106,8 @@ func resolveCodeLines(lines []codeLine, resolved []model.DeckName) ([]model.Save
 		if card.OracleID != nil {
 			oracle = *card.OracleID
 		}
+		// Reprints of one Oracle may match the same name; do not depend on row order.
+		card.CommanderLeader = card.CommanderLeader || byName[key][oracle].CommanderLeader
 		byName[key][oracle] = card
 	}
 	entries := []model.SavedDeckCard{}
@@ -143,6 +134,10 @@ func resolveCodeLines(lines []codeLine, resolved []model.DeckName) ([]model.Save
 			continue
 		}
 		for oracle, match := range matches {
+			if line.Section == "commander" && !match.CommanderLeader {
+				issues = append(issues, apperror.Detail{Line: line.Line, Reason: "commander_card_not_eligible", Input: line.Name})
+				continue
+			}
 			entries = append(entries, model.SavedDeckCard{Section: line.Section, OracleID: oracle, Name: match.Name, Quantity: line.Quantity})
 			entryLines = append(entryLines, line)
 		}
