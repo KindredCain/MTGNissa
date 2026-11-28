@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"mtgnissa/internal/apperror"
+	"mtgnissa/internal/config"
 	"mtgnissa/internal/httpresponse"
 )
 
@@ -30,9 +31,25 @@ func requestTimeout(timeout time.Duration) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
+		executionTimeout := timeout
+		longRequest := c.Request.Method == http.MethodGet &&
+			(c.FullPath() == "/api/v1/search" || c.FullPath() == "/api/v1/decks/:deck_id/cards/search")
+		if longRequest {
+			executionTimeout = config.HTTPSearchTimeout
+		}
+		start := time.Now()
+		ctx, cancel := context.WithDeadline(c.Request.Context(), start.Add(executionTimeout))
 		defer cancel()
 		c.Request = c.Request.WithContext(ctx)
+		if longRequest {
+			writeDeadline := start.Add(config.HTTPSearchWriteTimeout)
+			// Extend this response only; the server's default write timeout stays unchanged.
+			err := http.NewResponseController(c.Writer).SetWriteDeadline(writeDeadline)
+			if err != nil && !errors.Is(err, http.ErrNotSupported) {
+				httpresponse.WriteAppError(c, apperror.Wrap(apperror.CodeInternalError, "could not set response deadline", err))
+				return
+			}
+		}
 		c.Next()
 	}
 }

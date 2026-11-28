@@ -65,6 +65,7 @@ export function AddCards({
   const client = useQueryClient(),
     preview_scope = useId(),
     search_gate = useRef(false),
+    pending_search = useRef<ReturnType<typeof candidate_options> | null>(null),
     revision = useRef(0),
     open_timer = useRef<ReturnType<typeof setTimeout> | null>(null),
     close_timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -96,11 +97,13 @@ export function AddCards({
   useEffect(
     () => () => {
       if (open_timer.current !== null) clearTimeout(open_timer.current);
+      pending_search.current = null;
+      void client.cancelQueries({ queryKey: ["deck_candidates", deck_id] });
       client.removeQueries({
         queryKey: ["deck_candidate_preview", preview_scope],
       });
     },
-    [client, preview_scope],
+    [client, deck_id, preview_scope],
   );
   function cancel_open() {
     if (open_timer.current !== null) clearTimeout(open_timer.current);
@@ -178,20 +181,27 @@ export function AddCards({
     setSearching(true);
     setShow(false);
     const next = { q: q.trim(), exact, revision: ++revision.current };
+    void client.cancelQueries({ queryKey: ["deck_candidates", deck_id] });
+    const options = candidate_options(deck_id, next);
+    pending_search.current = options;
     dismiss_preview();
     client.removeQueries({
       queryKey: ["deck_candidate_preview", preview_scope],
     });
     setPreviewRevision(next.revision);
     try {
-      await client.fetchInfiniteQuery(candidate_options(deck_id, next));
+      await client.fetchInfiniteQuery(options);
+      if (pending_search.current !== options) return;
       setSubmitted(next);
       scroll_root?.scrollTo({ top: 0 });
     } catch {
       /* QueryCache reports the failure; keep the previous accepted results. */
     } finally {
-      search_gate.current = false;
-      setSearching(false);
+      if (pending_search.current === options) {
+        pending_search.current = null;
+        search_gate.current = false;
+        setSearching(false);
+      }
     }
   }
   return (
@@ -301,7 +311,7 @@ export function AddCards({
           ))}
         <LoadMore
           failed={list.isFetchNextPageError}
-          has_more={!!list.hasNextPage && !list.isPlaceholderData}
+          has_more={!!list.hasNextPage && !list.isPlaceholderData && !searching}
           loading={list.isFetching}
           root={scroll_root}
           load={() => {

@@ -12,7 +12,125 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"mtgnissa/internal/config"
+	"mtgnissa/internal/httpresponse"
 )
+
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+	err      error
+}
+
+func (w *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	w.deadline = deadline
+	return w.err
+}
+
+func TestSearchTimeoutScopeAndWriteGrace(t *testing.T) {
+	tests := []struct {
+		method string
+		path   string
+		target string
+		search bool
+	}{
+		{http.MethodGet, "/api/v1/search", "/api/v1/search?q=rare", true},
+		{http.MethodGet, "/api/v1/decks/:deck_id/cards/search", "/api/v1/decks/7/cards/search?q=rare", true},
+		{http.MethodPost, "/api/v1/search", "/api/v1/search", false},
+		{http.MethodGet, "/api/v1/decks/:deck_id/cards/name_suggestions", "/api/v1/decks/7/cards/name_suggestions", false},
+		{http.MethodGet, "/api/v1/decks/:deck_id/cards/:printing_uuid/preview", "/api/v1/decks/7/cards/card/preview", false},
+		{http.MethodGet, "/api/v1/decks/:deck_id", "/api/v1/decks/7", false},
+	}
+	for _, test := range tests {
+		t.Run(test.method+" "+test.target, func(t *testing.T) {
+			router := gin.New()
+			router.Use(requestTimeout(config.HTTPRequestTimeout))
+			var deadline time.Time
+			router.Handle(test.method, test.path, func(c *gin.Context) {
+				deadline, _ = c.Request.Context().Deadline()
+				httpresponse.WriteJSON(c, http.StatusOK, nil)
+			})
+			writer := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+			start := time.Now()
+			router.ServeHTTP(writer, httptest.NewRequest(test.method, test.target, nil))
+			want := config.HTTPRequestTimeout
+			if test.search {
+				want = 180 * time.Second
+			}
+			if writer.Code != http.StatusOK || deadline.Before(start.Add(want)) || deadline.After(time.Now().Add(want)) {
+				t.Fatalf("status=%d deadline=%v, want %v", writer.Code, deadline, want)
+			}
+			if test.search && writer.deadline.Sub(deadline) != 5*time.Second {
+				t.Fatalf("write deadline=%v, execution deadline=%v", writer.deadline, deadline)
+			}
+			if !test.search && !writer.deadline.IsZero() {
+				t.Fatal("changed an unrelated route's write deadline")
+			}
+		})
+	}
+}
+
+func TestSearchWriteDeadlineFailureStopsHandler(t *testing.T) {
+	router := gin.New()
+	router.Use(requestTimeout(config.HTTPRequestTimeout))
+	router.GET("/api/v1/search", func(c *gin.Context) {
+		t.Fatal("handler ran without a usable write deadline")
+	})
+	writer := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder(), err: io.ErrClosedPipe}
+	router.ServeHTTP(writer, httptest.NewRequest(http.MethodGet, "/api/v1/search", nil))
+	if writer.Code != http.StatusInternalServerError || !strings.Contains(writer.Body.String(), `"code":"internal_error"`) {
+		t.Fatalf("unexpected response: %d %s", writer.Code, writer.Body.String())
+	}
+}
+
+func TestSearchClientDisconnectCancelsHandler(t *testing.T) {
+	for _, path := range []string{"/api/v1/search", "/api/v1/decks/:deck_id/cards/search"} {
+		t.Run(path, func(t *testing.T) {
+			started := make(chan struct{})
+			finished := make(chan error, 1)
+			router := gin.New()
+			router.Use(requestTimeout(config.HTTPRequestTimeout))
+			router.GET(path, func(c *gin.Context) {
+				close(started)
+				<-c.Request.Context().Done()
+				finished <- c.Request.Context().Err()
+			})
+			server := httptest.NewServer(router)
+			defer server.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			target := server.URL + strings.ReplaceAll(path, ":deck_id", "7")
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			clientDone := make(chan struct{})
+			go func() {
+				defer close(clientDone)
+				response, err := server.Client().Do(request)
+				if err == nil {
+					response.Body.Close()
+				}
+			}()
+			select {
+			case <-started:
+			case <-ctx.Done():
+				t.Fatal("request did not reach the handler")
+			}
+			cancel()
+			select {
+			case err := <-finished:
+				if err != context.Canceled {
+					t.Fatalf("handler context error=%v", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("client cancellation did not reach the handler")
+			}
+			<-clientDone
+		})
+	}
+}
 
 func TestRequestTimeoutContextWithoutRequests(t *testing.T) {
 	parent := context.Background()
