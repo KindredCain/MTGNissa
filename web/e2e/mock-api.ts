@@ -172,8 +172,8 @@ export async function mock_api(page: Page) {
         total: state.included ? 1 : 0,
         next_cursor: null,
       };
-    else if (endpoint.match(/^\/decks\/[^/]+\/cards\/[^/]+\/preview$/)) {
-      const index = Number(endpoint.split("/")[4].split("-").at(-1));
+    else if (endpoint.match(/^\/decks\/cards\/[^/]+\/preview$/)) {
+      const index = Number(endpoint.split("/")[3].split("-").at(-1));
       data = { images: card(index).images, faces: context(index).faces };
     } else if (endpoint.match(/^\/cards\/[^/]+\/preview$/)) {
       state.preview_requests++;
@@ -330,6 +330,7 @@ export async function mock_api(page: Page) {
       data = {
         name: null,
         sections: [
+          { type: "commander", cards: [] },
           {
             type: "mainboard",
             cards: [
@@ -339,6 +340,8 @@ export async function mock_api(page: Page) {
               },
             ],
           },
+          { type: "sideboard", cards: [] },
+          { type: "maybeboard", cards: [] },
         ],
       };
     else if (endpoint.endsWith("/save")) {

@@ -384,6 +384,32 @@ func TestSavedDeckTotalsExcludeMaybeboardAndKeepUsageBaselines(t *testing.T) {
 	}
 }
 
+func TestDeckContextUsageBaselinesExcludeOnlyCountedCurrentCards(t *testing.T) {
+	const oracle = "oracle"
+	for _, test := range []struct {
+		Name         string
+		Cards        []model.SavedDeckCard
+		AllQuantity  uint64
+		UsingDecks   uint64
+		WantQuantity uint64
+		WantCount    uint64
+	}{
+		{Name: "only_current_deck", Cards: []model.SavedDeckCard{{Section: "mainboard", OracleID: oracle, Quantity: 2}}, AllQuantity: 2, UsingDecks: 1},
+		{Name: "current_maybeboard_only", Cards: []model.SavedDeckCard{{Section: "maybeboard", OracleID: oracle, Quantity: 99}}, AllQuantity: 3, UsingDecks: 1, WantQuantity: 3, WantCount: 1},
+		{Name: "not_in_current_deck", AllQuantity: 3, UsingDecks: 1, WantQuantity: 3, WantCount: 1},
+		{Name: "unused_card"},
+	} {
+		t.Run(test.Name, func(t *testing.T) {
+			personal := model.DeckPersonal{AllQuantity: map[string]uint64{oracle: test.AllQuantity}, UsingDecks: map[string]uint64{oracle: test.UsingDecks}}
+			current := countedCards(model.SavedDeck{Cards: test.Cards})
+			context := editContext(model.DeckCardData{}, personal, current, oracle)
+			if context.OtherDecksQuantity != test.WantQuantity || context.OtherDecksCount != test.WantCount {
+				t.Fatalf("other decks quantity=%d count=%d, want quantity=%d count=%d", context.OtherDecksQuantity, context.OtherDecksCount, test.WantQuantity, test.WantCount)
+			}
+		})
+	}
+}
+
 func TestDeckListKeepsSavedStatisticsAndRefreshesPersonalExceptions(t *testing.T) {
 	oracle := "oracle"
 	deck := model.SavedDeck{CoverOracleID: &oracle,
@@ -586,7 +612,7 @@ func TestNoopDefinitionStandardCodeAndUnicodeCopyName(t *testing.T) {
 
 func TestDeckSearchCursorsUseMatchedPrintingAndBindScope(t *testing.T) {
 	matched := "00000000-0000-4000-8000-000000000003"
-	fingerprint := cursorFingerprint("deck_cards", 1, "name", "exact")
+	fingerprint := cursorFingerprint("deck_cards", "name", "exact")
 	cursor, err := encodeCursor("deck_cards", fingerprint, cursorPosition{PrintingUUID: matched})
 	if err != nil {
 		t.Fatal(err)
@@ -596,12 +622,11 @@ func TestDeckSearchCursorsUseMatchedPrintingAndBindScope(t *testing.T) {
 		t.Fatalf("matched printing boundary=%+v error=%v", position, err)
 	}
 	for _, fingerprint := range []string{
-		cursorFingerprint("deck_cards", 1, "name", "contains"),
-		cursorFingerprint("deck_cards", 2, "name", "exact"),
-		cursorFingerprint("deck_cards", 1, "other", "exact"),
+		cursorFingerprint("deck_cards", "name", "contains"),
+		cursorFingerprint("deck_cards", "other", "exact"),
 	} {
 		if _, err := decodeCursor(cursor, fingerprint, "deck_cards"); err == nil {
-			t.Fatal("candidate cursor accepted a changed mode, deck or query")
+			t.Fatal("candidate cursor accepted a changed mode or query")
 		}
 	}
 	invalid, err := encodeCursor("deck_cards", fingerprint, cursorPosition{Name: "old name"})
@@ -620,7 +645,7 @@ func TestDeckCursorsBindScope(t *testing.T) {
 	if position := deckPosition(a, "card_count_desc"); position.Count != 75 {
 		t.Fatalf("cursor must use the saved count: %+v", position)
 	}
-	fingerprint := cursorFingerprint("decks", 0, "name", "updated_desc")
+	fingerprint := cursorFingerprint("decks", "name", "updated_desc")
 	cursor, err := encodeCursor("decks", fingerprint, deckPosition(a, "updated_desc"))
 	if err != nil {
 		t.Fatal(err)
@@ -628,7 +653,7 @@ func TestDeckCursorsBindScope(t *testing.T) {
 	if _, err := decodeCursor(cursor, fingerprint, "decks"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := decodeCursor(cursor, cursorFingerprint("decks", 0, "other", "updated_desc"), "decks"); err == nil {
+	if _, err := decodeCursor(cursor, cursorFingerprint("decks", "other", "updated_desc"), "decks"); err == nil {
 		t.Fatal("cursor accepted a different query")
 	}
 	if _, err := decodeCursor(cursor, fingerprint, "deck_cards"); err == nil {

@@ -58,7 +58,7 @@ func (s *WishlistStore) List(ctx context.Context, params model.WishlistParams, p
 	return page, next, nil
 }
 
-// Summaries resolves complete summaries only for the current wishlist page.
+// Summaries returns matching summaries only for the current wishlist page.
 func (s *WishlistStore) Summaries(ctx context.Context, ids []string) (map[string]model.CardSummary, error) {
 	return s.cards.Summaries(ctx, ids)
 }

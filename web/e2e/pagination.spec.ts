@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { mock_api } from "./mock-api";
-import { card, context } from "../src/test/fixtures";
+import { card } from "../src/test/fixtures";
 
 test("page pagination starts before the last card row enters the viewport", async ({
   page,
@@ -78,7 +78,7 @@ for (const kind of ["page", "modal"] as const) {
     const endpoint =
       kind === "page"
         ? "**/api/v1/search?**"
-        : "**/api/v1/decks/1/cards/search**";
+        : "**/api/v1/decks/cards/search**";
     await page.route(endpoint, async (route) => {
       const cursor = new URL(route.request().url()).searchParams.get("cursor");
       if (cursor) requests.push(cursor);
@@ -109,9 +109,16 @@ for (const kind of ["page", "modal"] as const) {
               : {}),
             items:
               kind === "page"
-                ? cards
-                : cards.map((item) => ({ card: item, faces: context().faces })),
-            total: first_count + 2,
+                ? cards.map(({ printing_uuid, display_name, images }) => ({
+                    printing_uuid,
+                    display_name,
+                    images,
+                  }))
+                : cards.map(({ printing_uuid, oracle_id, display_name }) => ({
+                    printing_uuid,
+                    oracle_id,
+                    display_name,
+                  })),
             next_cursor: cursor === "last" ? null : cursor ? "last" : "next",
           },
         },

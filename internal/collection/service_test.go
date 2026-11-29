@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"reflect"
+	"testing"
+
 	"mtgnissa/internal/apperror"
 	"mtgnissa/internal/model"
 	"mtgnissa/internal/store"
-	"reflect"
-	"testing"
 )
 
 type storeStub struct {
@@ -104,13 +105,18 @@ func TestMalformedCursorMissingCardAndDependency(t *testing.T) {
 			t.Fatalf("malformed cursor reached store: %v", err)
 		}
 	}
-	stub.page = model.CollectionPage{Items: []model.CollectionItem{{Card: model.CardSummary{PrintingUUID: "missing"}}}}
-	if _, err := service.List(context.Background(), model.CollectionParams{}); err == nil {
-		t.Fatal("missing Card DB printing was silently returned")
+	stub.page = model.CollectionPage{Items: []model.CollectionItem{
+		{Card: model.CardSummary{PrintingUUID: "present"}},
+		{Card: model.CardSummary{PrintingUUID: "missing"}},
+	}}
+	stub.cards = map[string]model.CardSummary{"present": {PrintingUUID: "present", Name: "Card"}}
+	page, err := service.List(context.Background(), model.CollectionParams{})
+	var appErr *apperror.Error
+	if !errors.As(err, &appErr) || appErr.Code != apperror.CodeDependencyUnavailable || len(page.Items) != 0 {
+		t.Fatalf("missing printing returned a partial page: page=%+v error=%v", page, err)
 	}
 	stub.err = errors.New("private database error")
-	_, err := service.Options(context.Background())
-	var appErr *apperror.Error
+	_, err = service.Options(context.Background())
 	if !errors.As(err, &appErr) || appErr.Code != apperror.CodeDependencyUnavailable {
 		t.Fatalf("dependency error=%v", err)
 	}

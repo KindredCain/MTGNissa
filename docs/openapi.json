@@ -1676,7 +1676,7 @@
             }
           }
         },
-        "description": "Returns four ordered saved sections and full card context/statistics. The backend chooses representative printings and supplies type_group and can_be_commander; do not derive them from translated text. Cover identity and card references use printing UUIDs on the wire. Summary counts commander/mainboard/sideboard; chart statistics use commander/mainboard and exclude sideboard/maybeboard. all_decks_quantity, using_decks and exception describe saved state. For unsaved edits, use the stable other_decks baselines plus current commander/mainboard/sideboard quantities, excluding maybeboard; using_decks adds one only when the current counted quantity is positive. Do not refetch on every quantity or section change."
+        "description": "Returns four ordered saved sections and full card context/statistics. The backend chooses representative printings and supplies type_group and can_be_commander; do not derive them from translated text. Cards and covers use Oracle identity; printing_uuid identifies the backend-selected display version. Summary counts commander/mainboard/sideboard; chart statistics use commander/mainboard and exclude sideboard/maybeboard. all_decks_quantity, using_decks and exception describe saved state. For unsaved edits, use the stable other_decks baselines plus current commander/mainboard/sideboard quantities, excluding maybeboard; using_decks adds one only when the current counted quantity is positive. Do not refetch on every quantity or section change."
       }
     },
     "/api/v1/decks/{deck_id}/save": {
@@ -2067,21 +2067,10 @@
         "description": "Copies a saved deck without a request body. Requires an Idempotency-Key: initial success is 201 and replay success is 200. Both successes return Location for the created copy. A deleted replay target returns 404 deck_not_found and is not re-created. The backend prefixes the saved name with \"复制 \"; if necessary it truncates the original name by Unicode code point to keep the total at 255 characters. Repeated copies may have duplicate names. Generated name/source_text validation can return 422 validation_failed. Reading an oversized unexpected request body can return 413 request_too_large."
       }
     },
-    "/api/v1/decks/{deck_id}/parse_code": {
+    "/api/v1/decks/parse_code": {
       "post": {
-        "operationId": "post_decks_deck_id_parse_code",
+        "operationId": "post_decks_parse_code",
         "parameters": [
-          {
-            "name": "deck_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]{1,20}$",
-              "maxLength": 20
-            },
-            "description": "Decimal digits, 1-20 characters. The backend accepts leading zeros, parses uint64, and requires a value from 1 through 18446744073709551615. Zero, overflow, malformed and missing resources return 404 deck_not_found. Returned resource IDs use canonical decimal text without leading zeros; the frontend treats them as opaque strings."
-          },
           {
             "$ref": "#/components/parameters/RequestID"
           }
@@ -2114,9 +2103,6 @@
           },
           "400": {
             "$ref": "#/components/responses/Http400Error"
-          },
-          "404": {
-            "$ref": "#/components/responses/Http404Error"
           },
           "413": {
             "$ref": "#/components/responses/Http413Error"
@@ -2168,7 +2154,7 @@
               "pattern": "^[0-9]{1,20}$",
               "maxLength": 20
             },
-            "description": "Decimal digits, 1-20 characters. The backend accepts leading zeros, parses uint64, and requires a value from 1 through 18446744073709551615. Zero, overflow, malformed and missing resources return 404 deck_not_found. Returned resource IDs use canonical decimal text without leading zeros; the frontend treats them as opaque strings."
+            "description": "Decimal digits, 1-20 characters. The backend accepts leading zeros, parses uint64, and requires a value from 1 through 18446744073709551615. Zero, overflow and malformed IDs return 404 deck_not_found. Deck existence is not checked; a valid ID without saved entries has no current-deck usage to subtract."
           },
           {
             "$ref": "#/components/parameters/RequestID"
@@ -2240,12 +2226,12 @@
             }
           }
         },
-        "description": "Read-only all-or-nothing batch of 1-200 unique canonical Oracle IDs, with no idempotency key and no log writes. Response items preserve request order; oracle_id identifies the requested logical card and printing_uuid identifies its backend-selected display version. Outer identity must agree with card. An Oracle without an available main-face printing returns 422 card_reference_invalid at oracle_ids[n]. other_decks quantities/counts exclude this deck and form the stable baseline for unsaved editor calculations."
+        "description": "Read-only all-or-nothing batch of 1-200 unique canonical Oracle IDs, with no idempotency key and no log writes. Response items preserve request order; oracle_id identifies the requested logical card and printing_uuid identifies its backend-selected display version. Outer identity must agree with card. An Oracle without an available main-face printing returns 422 card_reference_invalid at oracle_ids[n]. other_decks quantities/counts exclude this deck and form the stable baseline for unsaved editor calculations. Deck existence is not checked; a valid ID without saved entries has no current-deck usage to subtract."
       }
     },
-    "/api/v1/decks/{deck_id}/cards/search": {
+    "/api/v1/decks/cards/search": {
       "get": {
-        "operationId": "get_decks_deck_id_cards_search",
+        "operationId": "get_decks_cards_search",
         "parameters": [
           {
             "name": "exact",
@@ -2278,17 +2264,6 @@
             "description": "Opaque cursor returned by the same endpoint; do not parse or modify it. It is bound to the submitted query/filter/sort/merge conditions. Discard it when conditions change. Null next_cursor means completion. An invalid or mismatched cursor returns 400 invalid_cursor."
           },
           {
-            "name": "deck_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]{1,20}$",
-              "maxLength": 20
-            },
-            "description": "Decimal digits, 1-20 characters. The backend accepts leading zeros, parses uint64, and requires a value from 1 through 18446744073709551615. Zero, overflow, malformed and missing resources return 404 deck_not_found. Returned resource IDs use canonical decimal text without leading zeros; the frontend treats them as opaque strings."
-          },
-          {
             "$ref": "#/components/parameters/RequestID"
           }
         ],
@@ -2310,9 +2285,6 @@
           },
           "400": {
             "$ref": "#/components/responses/Http400Error"
-          },
-          "404": {
-            "$ref": "#/components/responses/Http404Error"
           },
           "422": {
             "$ref": "#/components/responses/Http422Error"
@@ -2345,9 +2317,9 @@
         "description": "Read-only printed-name substring search, or whole-name equality with exact=true; blank input adds no name restriction. Page by matched printing UUID ascending without Oracle deduplication or a total count. Hydrate current-page same-language main entries and names, preserving duplicates. Fetch uncached context on first add to select the personal deck version."
       }
     },
-    "/api/v1/decks/{deck_id}/cards/name_suggestions": {
+    "/api/v1/decks/cards/name_suggestions": {
       "get": {
-        "operationId": "get_decks_deck_id_cards_name_suggestions",
+        "operationId": "get_decks_cards_name_suggestions",
         "parameters": [
           {
             "name": "q",
@@ -2358,17 +2330,6 @@
               "pattern": "^[^\\u0000]*$"
             },
             "description": "After trimming, q may contain at most 512 Unicode characters and no NUL. Omitted or blank input returns empty items; inputs below the ASCII-letter/Han threshold also return empty items. No raw maxLength or minimum query length is imposed. The backend applies the threshold and prefix lookup."
-          },
-          {
-            "name": "deck_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]{1,20}$",
-              "maxLength": 20
-            },
-            "description": "Decimal digits, 1-20 characters. The backend accepts leading zeros, parses uint64, and requires a value from 1 through 18446744073709551615. Zero, overflow, malformed and missing resources return 404 deck_not_found. Returned resource IDs use canonical decimal text without leading zeros; the frontend treats them as opaque strings."
           },
           {
             "$ref": "#/components/parameters/RequestID"
@@ -2392,9 +2353,6 @@
           },
           "400": {
             "$ref": "#/components/responses/Http400Error"
-          },
-          "404": {
-            "$ref": "#/components/responses/Http404Error"
           },
           "422": {
             "$ref": "#/components/responses/Http422Error"
@@ -2688,25 +2646,14 @@
             }
           }
         },
-        "description": "Returns one concrete language-printing detail with all faces, backend-resolved image URLs, collection/wishlist state, rulings, exact tag query strings and version/deck-usage metadata. Missing references return 404 card_not_found. Face switching reuses this response and does not change the printing identity. Submit oracle_tags[].query unchanged to global search. Language options include all actual dictionary languages, not only the first 11, sorted by language sort_order then code. Other versions exclude the current Set/collector-number group, aggregate its language quantities, and are ordered by release date descending. Rulings retain publication-date descending order, Oracle tags retain tag_id order, and deck usage retains deck updated_at descending order.",
+        "description": "Returns names, types and rules text for all faces of one main-face language printing, in face_index order. Uses the same translation fallback as card detail, without images, personal state, other versions, tags or rulings. Invalid or missing main-face printing entries return 404 card_not_found.",
         "summary": "Read lightweight card face text"
       }
     },
-    "/api/v1/decks/{deck_id}/cards/{printing_uuid}/preview": {
+    "/api/v1/decks/cards/{printing_uuid}/preview": {
       "get": {
         "operationId": "get_deck_candidate_preview",
         "parameters": [
-          {
-            "name": "deck_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]{1,20}$",
-              "maxLength": 20
-            },
-            "description": "Decimal digits, 1-20 characters. The backend accepts leading zeros, parses uint64, and requires a value from 1 through 18446744073709551615. Zero, overflow, malformed and missing resources return 404 deck_not_found. Returned resource IDs use canonical decimal text without leading zeros; the frontend treats them as opaque strings."
-          },
           {
             "name": "printing_uuid",
             "in": "path",
@@ -2780,7 +2727,7 @@
             }
           }
         },
-        "description": "Returns backend-resolved images and all face names, types and rules text for one main-face language printing. Missing image IDs fall back to base images. base_image=true preserves the base image used by candidates from an empty search. Invalid or missing printing entries return 404 card_not_found. The deck must exist; missing decks return 404 deck_not_found.",
+        "description": "Returns backend-resolved images and all face names, types and rules text for one main-face language printing. Missing image IDs fall back to base images. base_image=true preserves the base image used by candidates from an empty search. Invalid or missing printing entries return 404 card_not_found.",
         "summary": "Read deck candidate images and tooltip text"
       }
     }
@@ -5433,7 +5380,7 @@
             "properties": {
               "field": {
                 "type": "string",
-                "description": "Request field path using dot notation and zero-based array indexes, e.g. sections[1].cards[3].printing_uuid. JSON Pointer and one-based indexes are not used."
+                "description": "Request field path using dot notation and zero-based array indexes, e.g. sections[1].cards[3].oracle_id. JSON Pointer and one-based indexes are not used."
               },
               "reason": {
                 "type": "string"

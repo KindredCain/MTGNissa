@@ -59,6 +59,7 @@ func TestWriteAppErrorMapsValidationDetails(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	context, _ := gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodGet, "/", nil)
 	context.Set("request_id", "request-1")
 
 	WriteAppError(context, apperror.WithDetails(
@@ -104,6 +105,7 @@ func TestWriteAppErrorHidesUnknownErrors(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	context, _ := gin.CreateTestContext(recorder)
+	context.Request = httptest.NewRequest(http.MethodGet, "/", nil)
 
 	WriteAppError(context, errors.New("password=secret database failure"))
 

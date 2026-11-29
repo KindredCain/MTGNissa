@@ -37,7 +37,7 @@ export function CardPreview({
   back: boolean;
   children: ReactNode;
 }) {
-  const scope = useContext(PreviewScope),
+  const scope = useContext(PreviewScope)!,
     id = useId();
   const {
     value: anchor,
@@ -54,11 +54,11 @@ export function CardPreview({
   function open(element: HTMLElement) {
     cancel_open();
     keep();
-    if (anchor === element && scope?.active === id) return;
+    if (anchor === element && scope.active === id) return;
     timer.current = setTimeout(() => {
       timer.current = null;
       show(element);
-      scope?.activate(id);
+      scope.activate(id);
     }, 300);
   }
   function close() {
@@ -90,7 +90,7 @@ export function CardPreview({
         {children}
       </div>
       {anchor &&
-        scope?.active === id &&
+        scope.active === id &&
         createPortal(
           <CardTextPreview
             anchor={anchor}
@@ -138,7 +138,6 @@ function PreviewContent({ card, back }: { card: CardVisual; back: boolean }) {
           faces={query.data.faces}
           back={back}
           distinct_back={card.images.has_distinct_back}
-          fallback_name={card.display_name}
         />
       ) : query.isPending ? (
         <p role="status">正在加载说明…</p>

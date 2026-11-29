@@ -570,7 +570,7 @@ test("add-card preview follows its focused name while results scroll", async ({
   page,
 }) => {
   await mock_api(page);
-  await page.route("**/api/v1/decks/1/cards/search**", (route) =>
+  await page.route("**/api/v1/decks/cards/search**", (route) =>
     route.fulfill({
       json: {
         status: 200,

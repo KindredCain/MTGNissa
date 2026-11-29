@@ -39,10 +39,11 @@ export function with_summary(deck: Deck): Deck {
   for (const section of deck.sections)
     if (section.type !== "maybeboard")
       for (const card of section.cards)
-        totals.set(
-          card.oracle_id,
-          (totals.get(card.oracle_id) ?? 0) + card.quantity,
-        );
+        if (card.quantity > 0)
+          totals.set(
+            card.oracle_id,
+            (totals.get(card.oracle_id) ?? 0) + card.quantity,
+          );
   let counted_total = 0,
     collected = 0;
   const shortage = new Map<string, number>(),
@@ -71,12 +72,9 @@ export function with_summary(deck: Deck): Deck {
     ...section,
     quantity: section.cards.reduce((sum, card) => sum + card.quantity, 0),
     cards: section.cards.map((card) => {
-      const all_decks_quantity =
-        (totals.get(card.oracle_id) ?? 0) + card.other_decks_quantity;
-      const deficit = Math.max(
-          0,
-          (totals.get(card.oracle_id) ?? 0) - card.owned_quantity,
-        ),
+      const current = totals.get(card.oracle_id) ?? 0,
+        all_decks_quantity = current + card.other_decks_quantity;
+      const deficit = Math.max(0, current - card.owned_quantity),
         occupied = Math.max(0, all_decks_quantity - card.owned_quantity);
       let exception: DeckCard["exception"] = null;
       if (section.type !== "maybeboard" && card.quantity > 0) {
@@ -88,7 +86,7 @@ export function with_summary(deck: Deck): Deck {
       return {
         ...card,
         all_decks_quantity,
-        using_decks: card.other_decks_count + 1,
+        using_decks: card.other_decks_count + (current > 0 ? 1 : 0),
         exception,
       };
     }),

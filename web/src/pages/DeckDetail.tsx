@@ -11,7 +11,7 @@ import { relative_time } from "../decks/time";
 import { Icon } from "../ui/Icon";
 const Statistics = lazy(() => import("../decks/Statistics"));
 export function Component() {
-  const { deck_id = "" } = useParams(),
+  const deck_id = useParams().deck_id!,
     [stats, setStats] = useState(false),
     statistics_trigger = useRef<HTMLButtonElement>(null),
     [deleting, setDeleting] = useState(false),

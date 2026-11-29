@@ -3,14 +3,14 @@ import { notify_error } from "../ui/feedback";
 const query_errors = new WeakSet<Error>();
 export const query_client = new QueryClient({
   queryCache: new QueryCache({
-    onError: (error) => {
+    onError: (error, query) => {
       query_errors.add(error);
-      notify_error(error);
+      if (query.meta?.silent !== true) notify_error(error);
     },
   }),
   mutationCache: new MutationCache({
     onError: (error) => {
-      // A query failure propagated through a mutation has already been reported.
+      // Query failures propagated through a mutation have already been handled.
       if (!query_errors.has(error)) notify_error(error);
     },
   }),

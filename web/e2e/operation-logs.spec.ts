@@ -14,6 +14,59 @@ const actions = [
   "modify_deck",
 ] as const;
 
+for (const failed of [false, true]) {
+  test(`detail times wait for application timezone when its request ${failed ? "fails" : "succeeds"}`, async ({
+    page,
+  }) => {
+    await mock_api(page);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/v1/app", async (route) => {
+      await pending;
+      await route.fulfill({
+        status: failed ? 503 : 200,
+        json: {
+          status: failed ? 503 : 200,
+          data: failed
+            ? null
+            : { display_name: "Test", timezone: "Asia/Shanghai" },
+          error: failed
+            ? { code: "dependency_unavailable", message: "应用配置读取失败" }
+            : null,
+          request_id: "timezone-test",
+        },
+      });
+    });
+    try {
+      await page.goto("/operation_logs");
+      await page.locator("main tbody tr").first().click();
+      const modal = page
+        .getByRole("dialog")
+        .filter({ hasText: "历史卡牌名称" });
+      const time = modal.locator("tbody tr").first().locator("td").first();
+      await expect(time).toHaveText("");
+      release();
+      if (failed) {
+        const error = page.getByRole("dialog", {
+          name: "操作失败",
+          exact: true,
+        });
+        await expect(error).toContainText(
+          "发生意外错误，操作未完成。请稍后重试。",
+        );
+        await error.getByRole("button", { name: "关闭", exact: true }).click();
+        await expect(time).toHaveText("");
+      } else {
+        await expect(time).toHaveText("12:00:00");
+      }
+    } finally {
+      release();
+    }
+  });
+}
+
 test("summary rows open details from every cell, blank space and keyboard", async ({
   page,
 }) => {

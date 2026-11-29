@@ -995,6 +995,12 @@ test("deck editor imports atomically, preserves names and warns before leaving",
   await page.getByRole("button", { name: "保存卡组", exact: true }).click();
   await expect(page).toHaveURL("/decks/1");
   expect(state.save_body?.name).toBe("未保存名称");
+  expect(state.save_body?.sections).toEqual([
+    { type: "commander", cards: [] },
+    { type: "mainboard", cards: [{ oracle_id: uuid(1002), quantity: 3 }] },
+    { type: "sideboard", cards: [] },
+    { type: "maybeboard", cards: [] },
+  ]);
   expect(JSON.stringify(state.save_body)).not.toContain("source_text");
 });
 for (const route of ["/decks/1", "/decks/1/edit"]) {
@@ -1150,8 +1156,19 @@ test("add-card previews read the front face from the new candidate contract", as
   await mock_api(page);
   const candidate = context(2),
     data = detail();
-  candidate.card.images = data.card.images;
-  await page.route("**/api/v1/decks/1/cards/search**", (route) =>
+  await page.route(
+    `**/api/v1/decks/cards/${candidate.card.printing_uuid}/preview?**`,
+    (route) =>
+      route.fulfill({
+        json: {
+          status: 200,
+          data: { images: data.card.images, faces: data.faces },
+          error: null,
+          request_id: "test",
+        },
+      }),
+  );
+  await page.route("**/api/v1/decks/cards/search**", (route) =>
     route.fulfill({
       json: {
         status: 200,
@@ -1201,7 +1218,19 @@ for (const kind of ["detail", "edit", "add"] as const) {
     if (kind === "add") {
       const candidate = context(2);
       candidate.faces[0]!.display_oracle_text = rules;
-      await page.route("**/api/v1/decks/1/cards/search**", (route) =>
+      await page.route(
+        `**/api/v1/decks/cards/${candidate.printing_uuid}/preview?**`,
+        (route) =>
+          route.fulfill({
+            json: {
+              status: 200,
+              data: { images: candidate.card.images, faces: candidate.faces },
+              error: null,
+              request_id: "test",
+            },
+          }),
+      );
+      await page.route("**/api/v1/decks/cards/search**", (route) =>
         route.fulfill({
           json: {
             status: 200,
@@ -1239,6 +1268,7 @@ for (const kind of ["detail", "edit", "add"] as const) {
     const preview = page.locator('[role="tooltip"]'),
       text = preview.locator('[tabindex="0"]');
     await expect(preview).toBeVisible();
+    await expect(text).toContainText("Rule line 89");
     const box = (await preview.boundingBox())!;
     expect(box.height).toBeLessThanOrEqual(kind === "add" ? 480 : 360);
     expect(box.y).toBeGreaterThanOrEqual(7.99);
@@ -1259,7 +1289,6 @@ for (const kind of ["detail", "edit", "add"] as const) {
     await expect
       .poll(() => text.evaluate((el) => el.scrollTop))
       .toBeGreaterThan(0);
-    await expect(text).toContainText("Rule line 89");
     await text.evaluate((el) => {
       el.scrollTop = el.scrollHeight;
     });
@@ -1275,7 +1304,7 @@ for (const kind of ["detail", "edit", "add"] as const) {
       })),
     ).toEqual(start);
     await page.mouse.move(0, 0);
-    expect(await preview.count()).toBe(0);
+    await expect(preview).toHaveCount(0);
   });
 }
 

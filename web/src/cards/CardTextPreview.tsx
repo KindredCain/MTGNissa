@@ -13,25 +13,23 @@ export function CardFaceText({
   faces,
   back = false,
   distinct_back = false,
-  fallback_name = "",
 }: {
   faces: DTO<"CardPreviewFaceResponse">[];
   back?: boolean;
   distinct_back?: boolean;
-  fallback_name?: string;
 }) {
   const active = faces[back ? 1 : 0] ?? faces[0];
   const displayed = distinct_back ? (active ? [active] : []) : faces;
   return displayed.map((face) => (
     <Fragment key={face.face_index}>
-      <h3>{face.display_name || face.name || fallback_name}</h3>
+      <h3>{face.display_name}</h3>
       <div>
         <small>类别</small>
-        <p>{face.display_type_line ?? face.type_line}</p>
+        <p>{face.display_type_line}</p>
       </div>
       <div>
         <small>规则文字</small>
-        <p>{face.display_oracle_text ?? face.oracle_text}</p>
+        <p>{face.display_oracle_text}</p>
       </div>
     </Fragment>
   ));

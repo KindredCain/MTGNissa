@@ -133,7 +133,7 @@ func collectionTotals(base *goqu.SelectDataset) *goqu.SelectDataset {
 		goqu.L("COUNT(DISTINCT CAST(CASE WHEN NULLIF(r.oracle_id,'') IS NULL THEN CONCAT('print:',r.printing_uuid) ELSE CONCAT('oracle:',r.oracle_id) END AS BINARY))").As("distinct_cards"))
 }
 
-// Summaries resolves complete card summaries only for the current page.
+// Summaries returns matching card summaries only for the current page.
 func (s *CollectionStore) Summaries(ctx context.Context, ids []string) (map[string]model.CardSummary, error) {
 	return s.faces.Summaries(ctx, ids)
 }

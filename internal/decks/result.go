@@ -75,10 +75,8 @@ func editContext(data model.DeckCardData, personal model.DeckPersonal, current m
 	otherQuantity := personal.AllQuantity[oracle]
 	otherCount := personal.UsingDecks[oracle]
 	if current[oracle] > 0 {
-		otherQuantity -= min(otherQuantity, current[oracle])
-		if otherCount > 0 {
-			otherCount--
-		}
+		otherQuantity -= current[oracle]
+		otherCount--
 	}
 	return model.DeckEditCardContext{Card: data.Card, Faces: data.Faces, TypeGroup: stats.TypeGroups[0], OwnedQuantity: personal.Owned[oracle], OtherDecksQuantity: otherQuantity, OtherDecksCount: otherCount, Statistics: stats}
 }

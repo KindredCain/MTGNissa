@@ -38,7 +38,7 @@ const name_schema = z
       !/[\r\n\u0085\u2028\u2029]/u.test(value),
   );
 export function Component() {
-  const { deck_id = "" } = useParams();
+  const deck_id = useParams().deck_id!;
   return <Entry key={deck_id} deck_id={deck_id} />;
 }
 function Entry({ deck_id }: { deck_id: string }) {
@@ -159,11 +159,9 @@ function Editor({ initial }: { initial: Deck }) {
             "validation_failed",
             "卡组代码不能超过 768 KiB 或 1,000 行。",
           );
-        const parsed = await api.post(
-          "/api/v1/decks/{deck_id}/parse_code",
-          { source_text: source },
-          { path: { deck_id: initial.deck_id } },
-        );
+        const parsed = await api.post("/api/v1/decks/parse_code", {
+          source_text: source,
+        });
         const contexts = await get_contexts(
           client,
           initial.deck_id,
@@ -175,23 +173,22 @@ function Editor({ initial }: { initial: Deck }) {
         const sections = section_types.map((type) => ({
           type,
           quantity: 0,
-          cards: (
-            parsed.sections.find((section) => section.type === type)?.cards ??
-            []
-          ).map((card) => {
-            const context = contexts.get(card.oracle_id);
-            if (!context)
-              throw new ApiError(
-                "invalid_response",
-                "卡牌上下文不完整，未修改当前卡组。",
-              );
-            if (type === "commander" && !context.statistics.can_be_commander)
-              throw new ApiError(
-                "validation_failed",
-                "该卡牌不具备指挥官资格，未修改当前卡组。",
-              );
-            return context_card(context, card.quantity);
-          }),
+          cards: parsed.sections
+            .find((section) => section.type === type)!
+            .cards.map((card) => {
+              const context = contexts.get(card.oracle_id);
+              if (!context)
+                throw new ApiError(
+                  "invalid_response",
+                  "卡牌上下文不完整，未修改当前卡组。",
+                );
+              if (type === "commander" && !context.statistics.can_be_commander)
+                throw new ApiError(
+                  "validation_failed",
+                  "该卡牌不具备指挥官资格，未修改当前卡组。",
+                );
+              return context_card(context, card.quantity);
+            }),
         }));
         return { name: parsed.name, sections };
       }),

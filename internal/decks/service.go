@@ -73,7 +73,7 @@ func (s *Service) List(ctx context.Context, params model.DeckListParams) (model.
 	if params.Sort == "" {
 		params.Sort = "updated_desc"
 	}
-	fingerprint := cursorFingerprint("decks", 0, params.Query, params.Sort)
+	fingerprint := cursorFingerprint("decks", params.Query, params.Sort)
 	var position *store.DeckPosition
 	if params.Cursor != "" {
 		decoded, err := decodeCursor(params.Cursor, fingerprint, "decks")
@@ -252,9 +252,6 @@ func (s *Service) Save(ctx context.Context, id uint64, input model.DeckSave) (mo
 
 // CardContexts returns request-ordered display contexts with current-deck usage excluded.
 func (s *Service) CardContexts(ctx context.Context, id uint64, ids []string) ([]model.DeckEditCardContext, error) {
-	if _, err := s.identity(ctx, id); err != nil {
-		return nil, safeError(err)
-	}
 	oracles := make([]string, len(ids))
 	for i, oracle := range ids {
 		oracles[i] = strings.ToLower(oracle)
@@ -287,26 +284,20 @@ func contextReferenceError(err error, oracles []string) error {
 	return safeError(err)
 }
 
-// CandidatePreview reads one candidate printing's images and text for an existing deck.
-func (s *Service) CandidatePreview(ctx context.Context, id uint64, printing string, baseImage bool) (model.CardImagePreview, error) {
-	if _, err := s.identity(ctx, id); err != nil {
-		return model.CardImagePreview{}, safeError(err)
-	}
+// CandidatePreview reads one candidate printing's images and text for the deck editor.
+func (s *Service) CandidatePreview(ctx context.Context, printing string, baseImage bool) (model.CardImagePreview, error) {
 	preview, err := s.cards.ImagePreview(ctx, printing, baseImage)
 	return preview, safeError(err)
 }
 
 // SearchCards returns matched candidate identities and names before personal version selection.
-func (s *Service) SearchCards(ctx context.Context, id uint64, params model.DeckSearchParams) (model.DeckCandidatePage, error) {
-	if _, err := s.identity(ctx, id); err != nil {
-		return model.DeckCandidatePage{}, safeError(err)
-	}
+func (s *Service) SearchCards(ctx context.Context, params model.DeckSearchParams) (model.DeckCandidatePage, error) {
 	params.Query = strings.TrimSpace(params.Query)
 	mode := "contains"
 	if params.Exact {
 		mode = "exact"
 	}
-	fingerprint := cursorFingerprint("deck_cards", id, strings.ToLower(params.Query), mode)
+	fingerprint := cursorFingerprint("deck_cards", strings.ToLower(params.Query), mode)
 	var position *store.SearchPosition
 	if params.Cursor != "" {
 		decoded, err := decodeCursor(params.Cursor, fingerprint, "deck_cards")
@@ -331,10 +322,7 @@ func (s *Service) SearchCards(ctx context.Context, id uint64, params model.DeckS
 }
 
 // NameSuggestions applies the English/Han threshold before issuing any name lookup.
-func (s *Service) NameSuggestions(ctx context.Context, id uint64, query string) ([]string, error) {
-	if _, err := s.identity(ctx, id); err != nil {
-		return nil, safeError(err)
-	}
+func (s *Service) NameSuggestions(ctx context.Context, query string) ([]string, error) {
 	query = strings.TrimSpace(query)
 	if !suggestionEligible(query) {
 		return []string{}, nil
@@ -368,7 +356,7 @@ func (s *Service) personalWithCurrent(ctx context.Context, id uint64, oracles []
 	current := map[string]uint64{}
 	err := s.app.WithAppRead(ctx, func(tx *store.AppTx) error {
 		var err error
-		result, err = readPersonal(ctx, tx, id, oracles)
+		result, err = tx.Decks.Personal(ctx, oracles)
 		if err != nil {
 			return err
 		}

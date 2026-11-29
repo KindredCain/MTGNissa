@@ -22,6 +22,10 @@ type Service struct {
 	intents *idempotency.Cache
 }
 
+type summaryReader interface {
+	Summary(context.Context, string) (*model.CardSummary, error)
+}
+
 // NewService creates a service using separate Card DB and App DB stores.
 func NewService(cards *store.CardStore, app *store.AppTransactions, intents *idempotency.Cache) *Service {
 	return &Service{cards: cards, app: app, intents: intents}
@@ -61,7 +65,7 @@ func (s *Service) Adjust(ctx context.Context, id, finish string, delta int, key 
 	}
 	fingerprint := fmt.Sprintf("POST /api/v1/cards/%s/collection_adjustments|%s|%d", id, finish, delta)
 	deduplicated, err := s.intents.Do(ctx, key, fingerprint, func() error {
-		card, err := s.cards.Summary(ctx, id)
+		card, err := readSummary(ctx, s.cards, id)
 		if err != nil {
 			return err
 		}
@@ -85,7 +89,7 @@ func (s *Service) Adjust(ctx context.Context, id, finish string, delta int, key 
 	if err != nil {
 		return model.CollectionState{}, false, safeError(err)
 	}
-	card, err := s.cards.Summary(ctx, id)
+	card, err := readSummary(ctx, s.cards, id)
 	if err != nil {
 		return model.CollectionState{}, deduplicated, safeError(err)
 	}
@@ -102,7 +106,7 @@ func (s *Service) Adjust(ctx context.Context, id, finish string, delta int, key 
 func (s *Service) SetWishlist(ctx context.Context, id string, included bool, key string) (model.CardSummary, bool, bool, error) {
 	fingerprint := fmt.Sprintf("POST /api/v1/cards/%s/wishlist_state|%t", id, included)
 	deduplicated, err := s.intents.Do(ctx, key, fingerprint, func() error {
-		card, err := s.cards.Summary(ctx, id)
+		card, err := readSummary(ctx, s.cards, id)
 		if err != nil {
 			return err
 		}
@@ -122,7 +126,7 @@ func (s *Service) SetWishlist(ctx context.Context, id string, included bool, key
 	if err != nil {
 		return model.CardSummary{}, false, false, safeError(err)
 	}
-	card, err := s.cards.Summary(ctx, id)
+	card, err := readSummary(ctx, s.cards, id)
 	if err != nil {
 		return model.CardSummary{}, false, deduplicated, safeError(err)
 	}
@@ -133,6 +137,17 @@ func (s *Service) SetWishlist(ctx context.Context, id string, included bool, key
 		return err
 	})
 	return card, current, deduplicated, safeError(err)
+}
+
+func readSummary(ctx context.Context, reader summaryReader, id string) (model.CardSummary, error) {
+	card, err := reader.Summary(ctx, id)
+	if err != nil {
+		return model.CardSummary{}, err
+	}
+	if card == nil {
+		return model.CardSummary{}, apperror.New(apperror.CodeCardNotFound, "card printing not found or not a main-face entry")
+	}
+	return *card, nil
 }
 
 func safeError(err error) error {
@@ -147,9 +162,6 @@ func safeError(err error) error {
 }
 
 func adjustQuantity(quantity model.Quantity, finish string, delta int) (model.Quantity, error) {
-	if (finish != "normal" && finish != "foil") || (delta != 1 && delta != -1) {
-		return model.Quantity{}, apperror.New(apperror.CodeValidationFailed, "invalid collection adjustment")
-	}
 	value := &quantity.Normal
 	if finish == "foil" {
 		value = &quantity.Foil

@@ -83,6 +83,65 @@ describe("unsaved deck editing", () => {
     editor.getState().remove_zero();
     expect(editor.getState().deck.cover_oracle_id).toBeNull();
   });
+  it("excludes retained zero-quantity slots from usage and restores usage when increased", () => {
+    const initial = deck();
+    initial.sections[1].cards[0] = context_card(
+      context(1, { other_decks_quantity: 3, other_decks_count: 1 }),
+      2,
+    );
+    const editor = create_editor(with_summary(initial)),
+      id = uuid(1001);
+    editor.getState().quantity("mainboard", id, -2);
+    const zero = editor.getState().deck;
+    expect(zero.sections[1].cards).toHaveLength(1);
+    expect(zero.sections[1].cards[0]).toMatchObject({
+      quantity: 0,
+      all_decks_quantity: 3,
+      using_decks: 1,
+      exception: null,
+    });
+    expect(zero.summary.deck_usage).toEqual({
+      distinct_cards: 0,
+      missing_quantity: 0,
+    });
+    editor.getState().quantity("mainboard", id, 1);
+    const restored = editor.getState().deck;
+    expect(restored.sections[1].cards[0]).toMatchObject({
+      quantity: 1,
+      all_decks_quantity: 4,
+      using_decks: 2,
+      exception: { type: "deck_usage", missing_quantity: 2 },
+    });
+    expect(restored.summary.deck_usage).toEqual({
+      distinct_cards: 1,
+      missing_quantity: 2,
+    });
+    editor.getState().quantity("mainboard", id, -1);
+    expect(editor.getState().deck.summary).toEqual(zero.summary);
+  });
+  it("counts another section's copies but excludes copies held only in maybeboard", () => {
+    const initial = deck(),
+      personal = context(1, { other_decks_quantity: 3, other_decks_count: 1 });
+    initial.sections[1].cards = [context_card(personal, 0)];
+    initial.sections[2].cards = [context_card(personal, 1)];
+    const editor = create_editor(with_summary(initial));
+    expect(editor.getState().deck.sections[1].cards[0]).toMatchObject({
+      quantity: 0,
+      using_decks: 2,
+      exception: null,
+    });
+    expect(editor.getState().deck.summary.deck_usage.distinct_cards).toBe(1);
+    editor.getState().move("sideboard", "maybeboard", uuid(1001), 1);
+    const moved = editor.getState().deck;
+    expect(moved.summary.counted_total).toBe(0);
+    expect(moved.summary.deck_usage.distinct_cards).toBe(0);
+    expect(moved.sections[3].cards[0]).toMatchObject({
+      quantity: 1,
+      all_decks_quantity: 3,
+      using_decks: 1,
+      exception: null,
+    });
+  });
   it("retains the selected cover while its oracle remains in any section", () => {
     const initial = deck();
     const other_context = context(2);

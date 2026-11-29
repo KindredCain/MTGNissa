@@ -7,27 +7,24 @@ export function Mana({ cost }: { cost: string | null }) {
   const complex = symbols.some(
     (symbol) => !/^\{([WUBRGCXYZS]|\d+)\}$/.test(symbol),
   );
-  const mapping = useQuery({
+  const mapping = useQuery<SymbolMap>({
     queryKey: ["symbology"],
     enabled: complex,
     staleTime: Infinity,
     retry: false,
     meta: { silent: true },
     queryFn: async ({ signal }) => {
-      try {
-        const response = await fetch("https://api.scryfall.com/symbology", {
-          signal,
-        });
-        if (!response.ok) return {} as SymbolMap;
-        const data = (await response.json()) as {
-          data: { symbol: string; svg_uri: string }[];
-        };
-        return Object.fromEntries(
-          data.data.map((item) => [item.symbol, item.svg_uri]),
-        );
-      } catch {
-        return {} as SymbolMap;
-      }
+      const response = await fetch("https://api.scryfall.com/symbology", {
+        signal,
+      });
+      if (!response.ok)
+        throw new Error(`Symbology request failed: ${response.status}`);
+      const data = (await response.json()) as {
+        data: { symbol: string; svg_uri: string }[];
+      };
+      return Object.fromEntries(
+        data.data.map((item) => [item.symbol, item.svg_uri]),
+      );
     },
   });
   return (

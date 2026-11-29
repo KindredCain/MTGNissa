@@ -15,7 +15,7 @@ import { Mana } from "../cards/Mana";
 import { Select, Skeleton, Stepper } from "../ui/controls";
 import styles from "../cards/detail.module.css";
 export function Component() {
-  const { printing_uuid = "" } = useParams();
+  const printing_uuid = useParams().printing_uuid!;
   return <Detail key={printing_uuid} printing_uuid={printing_uuid} />;
 }
 function Detail({ printing_uuid }: { printing_uuid: string }) {

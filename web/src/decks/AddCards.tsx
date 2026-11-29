@@ -12,7 +12,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useStore } from "zustand";
-import { api, ApiError, type DTO } from "../api/client";
+import { api, type DTO } from "../api/client";
 import { Modal, validation_error } from "../ui/feedback";
 import { LoadMore } from "../ui/controls";
 import { context_card } from "./model";
@@ -40,13 +40,13 @@ function candidate_options(
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }) =>
       api.get(
-        "/api/v1/decks/{deck_id}/cards/search",
+        "/api/v1/decks/cards/search",
         {
           q: submitted?.q,
           exact: submitted?.exact,
           cursor: pageParam ?? undefined,
         },
-        { path: { deck_id }, signal },
+        { signal },
       ),
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   });
@@ -143,13 +143,13 @@ export function AddCards({
     placeholderData: keepPreviousData,
     queryFn: ({ pageParam, signal }) =>
       api.get(
-        "/api/v1/decks/{deck_id}/cards/search",
+        "/api/v1/decks/cards/search",
         {
           q: submitted?.q,
           exact: submitted?.exact,
           cursor: pageParam ?? undefined,
         },
-        { path: { deck_id }, signal },
+        { signal },
       ),
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   });
@@ -170,9 +170,9 @@ export function AddCards({
     enabled: enough && show,
     queryFn: ({ signal }) =>
       api.get(
-        "/api/v1/decks/{deck_id}/cards/name_suggestions",
+        "/api/v1/decks/cards/name_suggestions",
         { q: suggestion },
-        { path: { deck_id }, signal },
+        { signal },
       ),
   });
   async function submit(q: string, exact = false) {
@@ -323,7 +323,6 @@ export function AddCards({
         modal_root &&
         createPortal(
           <CandidatePreviewBubble
-            deck_id={deck_id}
             key={`${preview_revision}:${preview.item.printing_uuid}`}
             item={preview.item}
             anchor={preview.anchor}
@@ -356,9 +355,9 @@ function Candidate({
 }) {
   const client = useQueryClient(),
     gate = useRef(false);
-  const task_key = item.oracle_id ?? item.printing_uuid;
+  const oracle_id = item.oracle_id;
   const pending = useStore(session.tasks, (state) =>
-    state.items.some((task) => task.kind === "add" && task.key === task_key),
+    state.items.some((task) => task.kind === "add" && task.key === oracle_id),
   );
   const form = useForm({
     defaultValues: { quantity: 1 },
@@ -366,13 +365,7 @@ function Candidate({
   });
   const add = useMutation({
     mutationFn: (quantity: number) =>
-      session.run_task("add", task_key, async () => {
-        const oracle_id = item.oracle_id;
-        if (!oracle_id)
-          throw new ApiError(
-            "invalid_response",
-            "卡牌缺少逻辑身份，未修改当前卡组。",
-          );
+      session.run_task("add", oracle_id, async () => {
         const context = (
           await get_contexts(client, deck_id, session, [oracle_id])
         ).get(oracle_id)!;
@@ -435,7 +428,6 @@ function Candidate({
 }
 
 function CandidatePreviewBubble({
-  deck_id,
   item,
   anchor,
   cache_scope,
@@ -445,7 +437,6 @@ function CandidatePreviewBubble({
   onPointerLeave,
   dismiss,
 }: {
-  deck_id: string;
   item: DTO<"DeckCandidateResponse">;
   anchor: HTMLElement;
   cache_scope: string;
@@ -469,10 +460,10 @@ function CandidatePreviewBubble({
     // removes its query so a late response cannot restore discarded data.
     queryFn: () =>
       api.get(
-        "/api/v1/decks/{deck_id}/cards/{printing_uuid}/preview",
+        "/api/v1/decks/cards/{printing_uuid}/preview",
         { base_image },
         {
-          path: { deck_id, printing_uuid: item.printing_uuid },
+          path: { printing_uuid: item.printing_uuid },
         },
       ),
     enabled: !!rect,
@@ -539,7 +530,6 @@ function CandidatePreviewBubble({
           <CardFaceText
             faces={query.data.faces}
             distinct_back={query.data.images.has_distinct_back}
-            fallback_name={item.display_name}
           />
         ) : query.isPending ? (
           <p role="status">正在加载说明…</p>

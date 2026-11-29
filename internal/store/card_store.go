@@ -11,7 +11,6 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"mtgnissa/internal/appdata"
-	"mtgnissa/internal/apperror"
 	"mtgnissa/internal/model"
 )
 
@@ -157,28 +156,29 @@ func (s *CardStore) printingRefs(ctx context.Context, ids []string) (map[string]
 	return refs, nil
 }
 
-// Summary reads one main-face language printing's display and personal-reference metadata.
-func (s *CardStore) Summary(ctx context.Context, id string) (model.CardSummary, error) {
+// Summary reads one main-face language printing's metadata, returning nil when none matches.
+func (s *CardStore) Summary(ctx context.Context, id string) (*model.CardSummary, error) {
 	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		return model.CardSummary{}, err
+		return nil, err
 	}
 	defer tx.Rollback()
 	var rows []faceRow
 	if err := tx.SelectContext(ctx, &rows, summaryQuery+" WHERE p.uuid=?", id); err != nil {
-		return model.CardSummary{}, err
+		return nil, err
 	}
-	if len(rows) == 0 {
-		return model.CardSummary{}, apperror.New(apperror.CodeCardNotFound, "card printing not found or not a main-face entry")
+	var card *model.CardSummary
+	if len(rows) > 0 {
+		summary, _ := summarize(rows)
+		card = &summary
 	}
-	card, _ := summarize(rows)
 	if err := tx.Commit(); err != nil {
-		return model.CardSummary{}, err
+		return nil, err
 	}
 	return card, nil
 }
 
-// Summaries resolves canonical printing summaries and all their faces in batches.
+// Summaries returns matching canonical printing summaries with all their faces in batches.
 func (s *CardStore) Summaries(ctx context.Context, ids []string) (map[string]model.CardSummary, error) {
 	result := make(map[string]model.CardSummary, len(ids))
 	if len(ids) == 0 {
@@ -213,11 +213,6 @@ func summariesByPrinting(ctx context.Context, tx *sqlx.Tx, ids []string) (map[st
 		for _, group := range groupFaces(rows) {
 			card, _ := summarize(group)
 			result[card.PrintingUUID] = card
-		}
-	}
-	for _, id := range ids {
-		if _, ok := result[id]; !ok {
-			return nil, fmt.Errorf("printing %s is unavailable or not a main-face entry", id)
 		}
 	}
 	return result, nil

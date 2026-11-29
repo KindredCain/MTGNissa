@@ -26,10 +26,10 @@ export function notify_error(error: unknown) {
 export function validation_error(message: string) {
   notify_error(new ApiError("validation_failed", message));
 }
-const ToastContext = createContext<(message: string) => void>(() => {});
+const ToastContext = createContext<((message: string) => void) | null>(null);
 const ErrorContext = createContext(false);
 export function useToast() {
-  return useContext(ToastContext);
+  return useContext(ToastContext)!;
 }
 export function useErrorOpen() {
   return useContext(ErrorContext);

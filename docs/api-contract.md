@@ -254,10 +254,10 @@ rarity: common | uncommon | rare | mythic | special | bonus
 | `POST` | `/api/v1/decks/{deck_id}/save` | 保存完整卡组编辑态 |
 | `POST` | `/api/v1/decks/{deck_id}/delete` | 删除卡组 |
 | `POST` | `/api/v1/decks/{deck_id}/copies` | 复制卡组 |
-| `POST` | `/api/v1/decks/{deck_id}/parse_code` | 在卡组编辑页解析代码但不入库 |
-| `GET` | `/api/v1/decks/{deck_id}/cards/search` | 搜索可加入当前卡组的卡牌 |
-| `GET` | `/api/v1/decks/{deck_id}/cards/{printing_uuid}/preview` | 添加卡牌候选的卡图及说明 |
-| `GET` | `/api/v1/decks/{deck_id}/cards/name_suggestions` | 增加卡牌名称前缀联想，最多 5 个名称 |
+| `POST` | `/api/v1/decks/parse_code` | 在卡组编辑页解析代码但不入库 |
+| `GET` | `/api/v1/decks/cards/search` | 搜索卡组编辑候选卡牌 |
+| `GET` | `/api/v1/decks/cards/{printing_uuid}/preview` | 添加卡牌候选的卡图及说明 |
+| `GET` | `/api/v1/decks/cards/name_suggestions` | 增加卡牌名称前缀联想，最多 5 个名称 |
 | `POST` | `/api/v1/decks/{deck_id}/card_contexts` | 按需批量取得未保存编辑态所需的卡牌上下文 |
 | `GET` | `/api/v1/operation_logs/summary` | 操作日志每日类型汇总 |
 | `GET` | `/api/v1/operation_logs` | 指定日期和类型的操作明细 |
@@ -888,15 +888,11 @@ counted_total
 
 顶层 `cover_oracle_id` 类型为 `string | null`，直接返回已配置封面的逻辑身份，未配置时为 `null`。前端按逻辑身份标记及选择封面；图片使用该逻辑卡的当前展示版本。顶层 `sections` 必须按 `commander`、`mainboard`、`sideboard`、`maybeboard` 顺序返回四项。`summary.counted_total` 统计指挥官、主牌和备牌，备选不计入；`collection_rate` 范围为 0 至 1，`counted_total = 0` 时固定为 0。两个异常汇总对象均包含非负的 `distinct_cards` 和 `missing_quantity`，没有对应异常时仍返回两个零值。统计范围由前端根据外层 `DeckSectionDTO.type` 选择，不能通过删除非统计分区的原始属性来表达；同一逻辑卡同时位于不同分区时，各分区中的 `DeckCardDTO` 独立携带本区数量和同一份统计属性。
 
-界面中的主牌可见区域同时承载 `commander` 和 `mainboard` 两个真实分区：`commander` 只显示在固定指挥官列，`mainboard` 显示在其余类型列；备牌、备选分别对应 `sideboard`、`maybeboard`。视觉上的同区展示不得合并或改写 API 分区，保存时仍提交四个真实分区。
-
 `type_group` 与 `statistics.type_groups` 使用同一套后端权威派生结果，但职责不同。后端先合并同一逻辑卡全部牌面的英文 Oracle 类型：任一牌面命中 `Land`、`Creature`、`Planeswalker`、`Instant`、`Sorcery`、`Enchantment`、`Artifact` 时，分别把对应枚举加入 `statistics.type_groups`；多个牌面或同一牌面命中的结果去重。若全部牌面都没有命中上述七类，则返回唯一的 `other`。因此双面牌按复合类型处理，例如一面为 `Sorcery`、另一面为 `Land` 时，`statistics.type_groups = ["land", "sorcery"]`。
 
 `DeckCardStatisticsDTO` 的 `cmc`、`mana_cost`、`colors` 和 `produced_mana` 固定取后端为该逻辑卡选定的具体展示印刷之主牌面记录，主牌面的判定与 `CardSummaryDTO` 相同：单面牌取 `face_index = -1`，多牌面牌取 `face_index = 0`。`is_land` 是例外：只要该逻辑卡任一牌面的英文 Oracle 主类型包含 `Land` 就返回 `true`，不能只检查主牌面。卡组详情、编辑上下文和代码解析补齐上下文必须使用同一规则。
 
-`type_group` 从上述统计集合中按 `land → creature → planeswalker → instant → sorcery → enchantment → artifact → other` 的固定优先级取第一项。该优先级同时适用于单牌面多类型牌和多牌面牌，例如神器生物归入 `creature`，神器地归入 `land`。`commander` 分区中的牌在界面上始终进入指挥官列，不使用 `type_group` 决定当前位置；两个类型字段仍必须正常返回，用于统计以及牌张离开指挥官分区后的本地归列。前端不得解析 `type_line`、牌面或 `statistics.type_groups` 重新推导 `type_group`。
-
-普通牌列按神器、生物、结界、瞬间、法术、鹏洛客、地的既定显示顺序排列，`other` 固定追加在地之后。页面中没有任何 `type_group = other` 的牌时不渲染该列；任一可见区域出现该类型时，三个区域共同保留最右侧 `other` 列坐标，仅在实际有牌的区域渲染标题和牌张。可用宽度足够时内容区向右扩展；不足时保持既定列宽和间距并启用区域横向滚动，不得换行、压缩卡图或缩小交互目标。编辑状态中加入或移除最后一张 `other` 牌时，前端同步显示或隐藏该列并重新计算溢出。
+`type_group` 从上述统计集合中按 `land → creature → planeswalker → instant → sorcery → enchantment → artifact → other` 的固定优先级取第一项。该优先级同时适用于单牌面多类型牌和多牌面牌，例如神器生物归入 `creature`，神器地归入 `land`。前端不得解析 `type_line`、牌面或 `statistics.type_groups` 重新推导 `type_group`。
 
 `can_be_commander` 读取当前印刷主牌面的 `mtgnissa_card.commander_leader`，来源为 MTGJSON `leadershipSkills.commander`；后端不从类型栏推导，前端直接使用返回值。该字段只判断指挥官资格，不代表完整的 Commander 赛制合法性。
 
@@ -904,7 +900,7 @@ counted_total
 - 用于展示和详情跳转的 `card` 优先选择拥有版本，其次愿望单版本；同层按对应收藏或愿望单记录的 `created_at` 降序、`printing_uuid` 升序选择。没有个人版本时，使用任意有效的主牌面语言印刷，不保证跨请求固定。已确定的 `printing_uuid` 不存在时直接报错，不替换版本。
 - 每个 `DeckCardDTO.statistics` 都返回前端计算统计图、概率表和分组所需的原始属性，包括备牌和备选区；前端当前只用指挥官和主牌的 `quantity` 计权。备牌或备选拖入主牌后直接使用随卡牌已有的属性重算，不得为拖拽再次请求后端或 Card DB。
 - 详情统计中的整体法术力曲线及其类型、颜色、功能标签子曲线必须排除 `statistics.is_land = true` 的牌；因此任一牌面为地的多牌面牌整体排除，平均法术力值同样排除。颜色子曲线与颜色数量分布中的 `W/U/B/R/G` 读取主牌面的 `statistics.colors`，空数组不进入任何颜色；只有主牌面的 `statistics.mana_cost` 明确包含 `{C}` 或包含 `C` 的复合符号时才按牌张数进入无色，同一张牌含多个无色符号也只计一次。费用颜色同样由前端解析主牌面的 `statistics.mana_cost`：混血、非瑞克西亚等复合符号按其中包含的全部 `W/U/B/R/G/C` 分别各计 1 点；只有 `{C}` 或明确包含 `C` 的复合符号计入无色，通用数字、变量符号和“任意颜色”不得计入 `C`。产费颜色只按主牌面的 `statistics.produced_mana` 中明确返回的各颜色分别计权，只有数组明确包含 `C` 时才计入无色。
-- 前端在首次加载响应、增加卡牌、数量变化、拖拽换区和代码导入成功后，统一对各区的每个类型列按“法术力值从低到高 → 颜色组合固定顺序 → 英文卡名不区分大小写 A–Z → `DeckCardDTO.printing_uuid` 升序”重新排序。后端不以响应数组顺序承担页面排序职责；前端编辑过程中不得依赖后端重新排序。
+- `cards[]` 不保证页面展示顺序。
 - `other_decks_quantity` 和 `other_decks_count` 是编辑页的稳定基线。前端按 `oracle_id` 汇总当前未保存编辑态中的指挥官、主牌和备牌数量，备选区不计入，然后计算 `all_decks_quantity = other_decks_quantity + current_edit_quantity`；`using_decks = other_decks_count + 1` 仅在 `current_edit_quantity > 0` 时成立，否则等于 `other_decks_count`。数量加减和分区拖拽只重算上述前端值，不重新请求后端。
 - 响应中的 `all_decks_quantity`、`using_decks` 和 `exception` 只描述请求发生时当前卡组的已保存状态，供只读详情页直接展示；编辑页产生未保存修改后必须改用上述基线公式，不得继续把这三个已保存值当作当前编辑结果。
 - `GET /api/v1/decks` 的列表项及其 `exception` 不使用上述前端编辑公式，也不增加 `other_decks_quantity` 或 `other_decks_count`。卡组列表始终由后端基于各卡组已保存内容计算最终异常，现有响应结构和异常优先级不变。
@@ -961,9 +957,9 @@ counted_total
 
 删除成功后再次请求同一 `deck_id` 时返回 `404 deck_not_found`，不缓存或重放首次删除结果。
 
-### 8.7 `POST /api/v1/decks/{deck_id}/parse_code`
+### 8.7 `POST /api/v1/decks/parse_code`
 
-只解析代码和卡名，不保存卡组、不写操作日志。
+只解析代码和卡名，不依赖具体卡组，不保存卡组、不写操作日志。
 
 请求：
 
@@ -1022,9 +1018,9 @@ counted_total
 
 解析响应只返回名称覆盖、分区、Oracle 身份和数量。前端收到成功结果后，按 `oracle_id` 去重并排除已经缓存的编辑上下文，再按每批最多 200 项调用 `POST /api/v1/decks/{deck_id}/card_contexts`。只有所有批次均成功且返回项完整时，前端才一次性替换当前未保存编辑态；解析请求或任一上下文批次失败时均不得部分覆盖原编辑内容。
 
-### 8.8 `GET /api/v1/decks/{deck_id}/cards/search`
+### 8.8 `GET /api/v1/decks/cards/search`
 
-查询参数：`q`、`exact`、`cursor` 均可选，不接受 `limit`。`q` 去除首尾空白后最长 512 个 Unicode 字符，无最小长度限制；空白或省略表示不加名称条件。名称匹配 `mtgnissa_card_printing.printed_name`，`exact` 默认 `false`，使用文字包含匹配；联想点击传 `exact=true`，按完整名称不区分大小写等值匹配。结果仅包含非空 Oracle，不按 Oracle 去重。`deck_id` 不存在返回 `404 deck_not_found`。
+查询参数：`q`、`exact`、`cursor` 均可选，不接受 `limit`。`q` 去除首尾空白后最长 512 个 Unicode 字符，无最小长度限制；空白或省略表示不加名称条件。名称匹配 `mtgnissa_card_printing.printed_name`，`exact` 默认 `false`，使用文字包含匹配；联想点击传 `exact=true`，按完整名称不区分大小写等值匹配。结果仅包含非空 Oracle，不按 Oracle 去重，不依赖具体卡组。
 
 正式搜索只在点击“搜索”按钮或点击名称联想项时主动触发；输入变化本身只可能请求 8.10 的 `q%` 联想，不自动请求本接口。按钮不受联想最小长度限制；重复提交同一查询期间锁定按钮。关键字变化后尚未提交时继续保留上次正式结果，新查询成功后替换结果、更新计数并重置结果视口。
 
@@ -1032,9 +1028,9 @@ counted_total
 
 气泡触发后按 `printing_uuid` 请求 8.8.1 的卡图及说明；缓存限于当前弹窗和本次正式搜索，提交搜索（包括相同搜索和联想点击）或关闭弹窗时清空，续页保留，失败请求可重试。用户首次点击某个尚无编辑上下文的候选项“加入”时，前端先以该项 `oracle_id` 调用下述批量上下文接口；成功后把牌加入本地编辑态，失败时不加入并打开统一错误弹窗。已经缓存上下文的逻辑卡再次加入时不重复请求。
 
-### 8.8.1 `GET /api/v1/decks/{deck_id}/cards/{printing_uuid}/preview`
+### 8.8.1 `GET /api/v1/decks/cards/{printing_uuid}/preview`
 
-按主牌面语言印刷 UUID 读取卡图及说明，返回 `images: CardImageDTO` 和 `faces: CardPreviewFaceDTO[]`。牌面内容及顺序同 5.3.1；图片沿用语言印刷缺图回退规则。可选布尔查询参数 `base_image` 默认为 `false`，空关键字增牌候选传 `true` 以保留基础印刷卡图。卡组不存在返回 `404 deck_not_found`；无效或不存在的印刷入口返回 `404 card_not_found`。此接口不读取个人状态、其他版本、标签或释疑。
+按主牌面语言印刷 UUID 读取卡图及说明，返回 `images: CardImageDTO` 和 `faces: CardPreviewFaceDTO[]`。牌面内容及顺序同 5.3.1；图片沿用语言印刷缺图回退规则。可选布尔查询参数 `base_image` 默认为 `false`，空关键字增牌候选传 `true` 以保留基础印刷卡图。无效或不存在的印刷入口返回 `404 card_not_found`。此接口不依赖具体卡组，不读取个人状态、其他版本、标签或释疑。
 
 ### 8.9 `POST /api/v1/decks/{deck_id}/card_contexts`
 
@@ -1095,13 +1091,14 @@ counted_total
 - 响应的 `oracle_id` 对应请求数组当前位置的逻辑身份，`printing_uuid` 是后端按统一规则选择的展示版本。`card` 与外层身份一致；`faces` 返回该展示印刷的全部牌面，结构及卡图规则与卡组详情一致。
 - 任一 Oracle 没有可用的主牌面印刷时，整个请求返回 `422 card_reference_invalid`，以 `oracle_ids[n]` 定位原始元素，不返回部分结果。
 - `owned_quantity` 是当前逻辑卡实际拥有量；`other_decks_quantity` 和 `other_decks_count` 明确排除当前 `deck_id`，作为前端计算当前未保存编辑态下所有卡组合计及使用卡组数的稳定基线。
+- 本接口不检查卡组是否存在；合法 `deck_id` 没有已保存明细时，无当前卡组占用可扣除，仍正常返回上下文。
 - `statistics` 直接复用 `DeckCardStatisticsDTO`；数量不属于该 DTO，前端始终使用卡牌在当前分区的 `quantity` 计权。卡组详情、代码解析后批量补齐上下文和首次增加卡牌三条路径取得的统计属性结构必须一致。
 - 前端负责本地维护分区数量、同分区 `oracle_id` 合并、固定排序、总张数、异常、收集率和统计结果。卡组代码输入框只作为读取卡组配置的输入入口：读取成功后由解析结果生成前端卡牌列表，后续列表编辑不得反向更新输入框，前端也不维护标准代码预览。保存时后端以请求中的名称和四个真实分区为权威内容，重新生成标准 `source_text` 并入库。上下文只在代码解析成功、首次加入尚未缓存的逻辑卡，或缓存被明确失效时批量取得；加减数量、拖拽分区和重复加入已缓存卡牌不得逐次请求后端。
 - Card DB 或 App DB 查询失败时返回统一错误信封；前端保留请求前的未保存编辑态。
 
-### 8.10 `GET /api/v1/decks/{deck_id}/cards/name_suggestions`
+### 8.10 `GET /api/v1/decks/cards/name_suggestions`
 
-增加卡牌输入框的只读名称联想，不修改卡组、不写日志，不要求 `Idempotency-Key`。仅接受可选 `q`，不接受 `cursor`、`limit`、语言、筛选或排序参数；`deck_id` 不存在时返回 `404 deck_not_found`。
+增加卡牌输入框的只读名称联想，不依赖具体卡组，不修改卡组、不写日志，不要求 `Idempotency-Key`。仅接受可选 `q`，不接受 `cursor`、`limit`、语言、筛选或排序参数。
 
 `q` 去除首尾空白后最长 512 个 Unicode 字符；输入至少包含 3 个英文字母（`A–Z/a–z`），或至少包含 2 个中文汉字（Unicode Han）时才查询，两个门槛均包含等号。数字、空格及标点不计入门槛；中英文混合输入分别计数，满足任一门槛即可。未达到条件或为空时正常返回 `200` 和空 `items`，不报最小长度错误，也不执行名称联想数据库查询。
 
@@ -1244,9 +1241,9 @@ App DB 只保存 UTC `occurred_at`，不持久化 `operation_date`。每次日�
 | 415 | `unsupported_media_type` | 带请求体的接口未使用 `application/json` |
 | 422 | `invalid_date_range` | 开始日期晚于结束日期 |
 | 422 | `validation_failed` | 必填、非空、长度、数量范围、枚举值、数组唯一性、字段组合或业务规则校验失败 |
-| 422 | `card_reference_invalid` | 保存卡组或查询编辑上下文时，请求体中的 `printing_uuid` 不存在或已失效；`details[].field` 定位具体元素 |
+| 422 | `card_reference_invalid` | 保存卡组或查询编辑上下文时，请求的 Oracle 没有可用主牌面印刷；`details[].field` 定位具体元素 |
 | 422 | `deck_parse_failed` | 卡组代码存在无法识别或歧义行 |
-| 422 | `deck_card_not_supported` | 请求的 `printing_uuid` 没有逻辑卡牌身份，不能加入卡组 |
+| 422 | `deck_card_not_supported` | 卡牌没有逻辑身份，不能加入卡组 |
 | 500 | `internal_error` | 未预期服务端错误 |
 | 503 | `dependency_unavailable` | Card DB 或 App DB 暂不可用 |
 | 504 | `request_timeout` | 同步请求超过执行期限：普通 Set 卡牌列表、全局搜索及卡组增加卡牌搜索为 180 秒，其余为 30 秒 |
@@ -1282,7 +1279,7 @@ App DB 只保存 UTC `occurred_at`，不持久化 `operation_date`。每次日�
 | 5 愿望单 | `GET /wishlist/options`、`GET /wishlist`、`POST /cards/{printing_uuid}/wishlist_state` |
 | 6 卡牌中心复合 | 复用卡牌列表、收藏、愿望单和详情接口 |
 | 7 卡组列表 | `GET/POST /decks`、`POST /decks/{deck_id}/copies` |
-| 8 卡组编辑 | `GET /decks/{deck_id}`、`POST /decks/{deck_id}/save`、`POST /decks/{deck_id}/delete`、`POST /decks/{deck_id}/parse_code`、`GET /decks/{deck_id}/cards/search`、`GET /decks/{deck_id}/cards/name_suggestions`、`POST /decks/{deck_id}/card_contexts` |
+| 8 卡组编辑 | `GET /decks/{deck_id}`、`POST /decks/{deck_id}/save`、`POST /decks/{deck_id}/delete`、`POST /decks/parse_code`、`GET /decks/cards/search`、`GET /decks/cards/name_suggestions`、`POST /decks/{deck_id}/card_contexts` |
 | 9–13 卡组展示版本、拥有量、异常、使用情况与统计 | `GET /decks/{deck_id}`、`GET /cards/{printing_uuid}` |
 | 14 操作日志 | `GET /operation_logs/summary`、`GET /operation_logs` |
 | 15 加载卡牌数据 | `POST /card_data/load`、`GET /card_data/load/{task_id}` |

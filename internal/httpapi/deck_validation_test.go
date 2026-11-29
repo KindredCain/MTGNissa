@@ -117,11 +117,12 @@ func TestDeckDTOsKeepEmptyArraysNullsFixedKeysAndStringIDs(t *testing.T) {
 			t.Errorf("missing %s in %s", fragment, raw)
 		}
 	}
-	raw, err = json.Marshal(newDeckContext(model.DeckEditCardContext{}))
+	oracle := "00000000-0000-4000-8000-000000000001"
+	raw, err = json.Marshal(newDeckContext(model.DeckEditCardContext{Card: model.CardSummary{OracleID: &oracle}}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fragment := range []string{`"colors":[]`, `"produced_mana":[]`, `"type_groups":[]`, `"oracle_tags":[]`, `"faces":[]`} {
+	for _, fragment := range []string{`"oracle_id":"` + oracle + `"`, `"colors":[]`, `"produced_mana":[]`, `"type_groups":[]`, `"oracle_tags":[]`, `"faces":[]`} {
 		if !strings.Contains(string(raw), fragment) {
 			t.Errorf("missing %s in %s", fragment, raw)
 		}
@@ -129,8 +130,14 @@ func TestDeckDTOsKeepEmptyArraysNullsFixedKeysAndStringIDs(t *testing.T) {
 	if strings.Contains(string(raw), `"all_decks_quantity"`) || strings.Contains(string(raw), `"exception"`) {
 		t.Fatal("edit context included saved-state-only fields")
 	}
-	raw, err = json.Marshal(newParsedDeck(model.ParsedDeck{Sections: []model.ParsedDeckSection{{Type: "mainboard", Cards: []model.ParsedDeckCard{{OracleID: "oracle", Name: "Internal canonical name", Quantity: 2}}}}}))
-	if err != nil || string(raw) != `{"name":null,"sections":[{"type":"mainboard","cards":[{"oracle_id":"oracle","quantity":2}]}]}` {
+	raw, err = json.Marshal(newParsedDeck(model.ParsedDeck{Sections: []model.ParsedDeckSection{
+		{Type: "commander"},
+		{Type: "mainboard", Cards: []model.ParsedDeckCard{{OracleID: oracle, Name: "Internal canonical name", Quantity: 2}}},
+		{Type: "sideboard"},
+		{Type: "maybeboard"},
+	}}))
+	wantParsed := fmt.Sprintf(`{"name":null,"sections":[{"type":"commander","cards":[]},{"type":"mainboard","cards":[{"oracle_id":"%s","quantity":2}]},{"type":"sideboard","cards":[]},{"type":"maybeboard","cards":[]}]}`, oracle)
+	if err != nil || string(raw) != wantParsed {
 		t.Fatalf("parse response must contain logical entries without display data: %s error=%v", raw, err)
 	}
 }
@@ -143,7 +150,8 @@ func TestDeckResponsesKeepEveryFaceWithoutFirstFaceSummaries(t *testing.T) {
 		{FaceIndex: 0, Name: "Front", FlavorName: &flavorName, OracleText: &frontText, ImageURL: &frontImage},
 		{FaceIndex: 1, Name: "Back", OracleText: &backText, ImageURL: &backImage},
 	}
-	context := model.DeckEditCardContext{Faces: faces}
+	oracle := "00000000-0000-4000-8000-000000000001"
+	context := model.DeckEditCardContext{Card: model.CardSummary{OracleID: &oracle}, Faces: faces}
 	detail := newDeckDetail(model.DeckDetail{Sections: []model.DeckSection{{Cards: []model.DeckCard{{Context: context}}}}})
 	items := []any{
 		newDeckContext(context),
@@ -203,16 +211,15 @@ func TestDeckRoutesRegisterElevenEndpointsWithoutRequests(t *testing.T) {
 
 func TestDeckCandidatePreviewRejectsInvalidRequestsBeforeReading(t *testing.T) {
 	router := gin.New()
-	router.GET("/api/v1/decks/:deck_id/cards/:printing_uuid/preview", rejectUnknownQueryParameters("base_image"), getDeckCandidatePreview(nil))
+	router.GET("/api/v1/decks/cards/:printing_uuid/preview", rejectUnknownQueryParameters("base_image"), getDeckCandidatePreview(nil))
 	for _, test := range []struct {
 		path   string
 		status int
 	}{
-		{"/api/v1/decks/invalid/cards/00000000-0000-4000-8000-000000000001/preview", http.StatusNotFound},
-		{"/api/v1/decks/1/cards/invalid/preview", http.StatusNotFound},
-		{"/api/v1/decks/1/cards/00000000-0000-4000-8000-000000000001/preview?q=a", http.StatusBadRequest},
-		{"/api/v1/decks/1/cards/00000000-0000-4000-8000-000000000001/preview?base_image=true&base_image=false", http.StatusBadRequest},
-		{"/api/v1/decks/1/cards/00000000-0000-4000-8000-000000000001/preview?base_image=yes", http.StatusUnprocessableEntity},
+		{"/api/v1/decks/cards/invalid/preview", http.StatusNotFound},
+		{"/api/v1/decks/cards/00000000-0000-4000-8000-000000000001/preview?q=a", http.StatusBadRequest},
+		{"/api/v1/decks/cards/00000000-0000-4000-8000-000000000001/preview?base_image=true&base_image=false", http.StatusBadRequest},
+		{"/api/v1/decks/cards/00000000-0000-4000-8000-000000000001/preview?base_image=yes", http.StatusUnprocessableEntity},
 		{"/api/v1/cards/00000000-0000-4000-8000-000000000001/image_preview", http.StatusNotFound},
 	} {
 		response := httptest.NewRecorder()

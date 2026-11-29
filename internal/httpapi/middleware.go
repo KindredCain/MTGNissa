@@ -27,14 +27,10 @@ type capturingReadCloser struct {
 
 func requestTimeout(timeout time.Duration) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if timeout <= 0 {
-			c.Next()
-			return
-		}
 		executionTimeout := timeout
 		longRequest := c.Request.Method == http.MethodGet &&
 			(c.FullPath() == "/api/v1/cards" || c.FullPath() == "/api/v1/search" ||
-				c.FullPath() == "/api/v1/decks/:deck_id/cards/search")
+				c.FullPath() == "/api/v1/decks/cards/search")
 		if longRequest {
 			executionTimeout = config.HTTPSearchTimeout
 		}
@@ -46,7 +42,7 @@ func requestTimeout(timeout time.Duration) gin.HandlerFunc {
 			writeDeadline := start.Add(config.HTTPSearchWriteTimeout)
 			// Extend this response only; the server's default write timeout stays unchanged.
 			err := http.NewResponseController(c.Writer).SetWriteDeadline(writeDeadline)
-			if err != nil && !errors.Is(err, http.ErrNotSupported) {
+			if err != nil {
 				httpresponse.WriteAppError(c, apperror.Wrap(apperror.CodeInternalError, "could not set response deadline", err))
 				return
 			}

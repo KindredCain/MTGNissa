@@ -1,13 +1,60 @@
 package cards
 
 import (
+	"context"
 	"errors"
 	"math"
+	"reflect"
 	"testing"
 
 	"mtgnissa/internal/apperror"
 	"mtgnissa/internal/model"
 )
+
+type summaryReaderStub struct {
+	card *model.CardSummary
+	err  error
+	ids  []string
+}
+
+func (s *summaryReaderStub) Summary(_ context.Context, id string) (*model.CardSummary, error) {
+	s.ids = append(s.ids, id)
+	return s.card, s.err
+}
+
+func TestReadSummaryHandlesMissingDataAndPreservesQueryErrors(t *testing.T) {
+	queryErr := errors.New("database unavailable")
+	for _, test := range []struct {
+		name string
+		card *model.CardSummary
+		err  error
+	}{
+		{name: "found", card: &model.CardSummary{PrintingUUID: "printing", Name: "Card"}},
+		{name: "missing"},
+		{name: "query_error", err: queryErr},
+		{name: "canceled", err: context.Canceled},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			reader := &summaryReaderStub{card: test.card, err: test.err}
+			card, err := readSummary(context.Background(), reader, "printing")
+			if !reflect.DeepEqual(reader.ids, []string{"printing"}) {
+				t.Fatalf("summary queries=%v", reader.ids)
+			}
+			if test.err != nil {
+				if !errors.Is(err, test.err) {
+					t.Fatalf("query error was replaced: %v", err)
+				}
+			} else if test.card == nil {
+				var appErr *apperror.Error
+				if !errors.As(err, &appErr) || appErr.Code != apperror.CodeCardNotFound {
+					t.Fatalf("missing summary error=%v", err)
+				}
+			} else if err != nil || !reflect.DeepEqual(card, *test.card) {
+				t.Fatalf("summary=%+v error=%v", card, err)
+			}
+		})
+	}
+}
 
 func TestAdjustmentDoesNotBorrowOtherFinishAndChecksBounds(t *testing.T) {
 	_, err := adjustQuantity(model.Quantity{Foil: 3}, "normal", -1)
@@ -26,8 +73,25 @@ func TestAdjustmentDoesNotBorrowOtherFinishAndChecksBounds(t *testing.T) {
 	if _, err := adjustQuantity(model.Quantity{Foil: math.MaxUint32}, "foil", 1); err == nil {
 		t.Fatal("quantity overflow accepted")
 	}
-	if _, err := adjustQuantity(model.Quantity{}, "etched", 1); err == nil {
-		t.Fatal("unsupported finish accepted")
+}
+
+func TestAdjustmentRejectsInvalidParametersBeforeReading(t *testing.T) {
+	service := &Service{}
+	for _, test := range []struct {
+		finish string
+		delta  int
+	}{
+		{"etched", 1},
+		{"", 1},
+		{"normal", 0},
+		{"foil", 2},
+		{"normal", -2},
+	} {
+		_, _, err := service.Adjust(context.Background(), "printing", test.finish, test.delta, "key")
+		var appErr *apperror.Error
+		if !errors.As(err, &appErr) || appErr.Code != apperror.CodeValidationFailed {
+			t.Fatalf("finish=%q delta=%d error=%v", test.finish, test.delta, err)
+		}
 	}
 }
 

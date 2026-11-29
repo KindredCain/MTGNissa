@@ -23,7 +23,7 @@ test("duplicate add-card printings render independently and share Oracle context
     oracle_id: card(2).oracle_id,
     display_name: card(2).display_name,
   };
-  await page.route("**/api/v1/decks/1/cards/search**", (route) =>
+  await page.route("**/api/v1/decks/cards/search**", (route) =>
     route.fulfill({
       json: {
         status: 200,
@@ -201,13 +201,13 @@ for (const confirmation of ["Enter", "Space", "pointer"] as const) {
     const searches: { q: string; exact: string | null }[] = [];
     page.on("request", (request) => {
       const url = new URL(request.url());
-      if (url.pathname === "/api/v1/decks/1/cards/search")
+      if (url.pathname === "/api/v1/decks/cards/search")
         searches.push({
           q: url.searchParams.get("q") ?? "",
           exact: url.searchParams.get("exact"),
         });
     });
-    await page.route("**/api/v1/decks/1/cards/name_suggestions?**", (route) =>
+    await page.route("**/api/v1/decks/cards/name_suggestions?**", (route) =>
       route.fulfill({
         json: {
           status: 200,
@@ -302,7 +302,7 @@ test("candidate preview defers personal version selection until first add", asyn
   const candidate_id = uuid(99);
   const requested: string[][] = [];
   const preview_requests: string[] = [];
-  await page.route("**/api/v1/decks/1/cards/*/preview?**", (route) => {
+  await page.route("**/api/v1/decks/cards/*/preview?**", (route) => {
     preview_requests.push(new URL(route.request().url()).pathname);
     return route.fulfill({
       json: {
@@ -313,7 +313,7 @@ test("candidate preview defers personal version selection until first add", asyn
       },
     });
   });
-  await page.route("**/api/v1/decks/1/cards/search?**", (route) =>
+  await page.route("**/api/v1/decks/cards/search?**", (route) =>
     route.fulfill({
       json: {
         status: 200,
@@ -368,7 +368,7 @@ test("candidate preview defers personal version selection until first add", asyn
     selected.faces[0].display_name,
   );
   expect(preview_requests).toEqual([
-    `/api/v1/decks/1/cards/${candidate_id}/preview`,
+    `/api/v1/decks/cards/${candidate_id}/preview`,
   ]);
   await tooltip.getByLabel("卡牌说明").hover();
   await expect(tooltip).toBeVisible();
@@ -416,7 +416,7 @@ test("candidate preview ignores replies from a previous search", async ({
     release = resolve;
   });
   let requests = 0;
-  await page.route("**/api/v1/decks/1/cards/*/preview?**", async (route) => {
+  await page.route("**/api/v1/decks/cards/*/preview?**", async (route) => {
     const number = ++requests;
     if (number === 1) await pending;
     await route.fulfill({
@@ -462,7 +462,7 @@ test("candidate preview ignores replies from a previous search", async ({
 test("candidate preview retries after a failed request", async ({ page }) => {
   await mock_api(page);
   let requests = 0;
-  await page.route("**/api/v1/decks/1/cards/*/preview?**", (route) => {
+  await page.route("**/api/v1/decks/cards/*/preview?**", (route) => {
     requests++;
     return route.fulfill(
       requests === 1
@@ -1436,7 +1436,7 @@ test("quick drag moves one copy and held drag moves the whole source stack", asy
       await page.waitForTimeout(200);
       await expect(page.getByRole("tooltip")).toContainText("测试卡牌 1");
       await page.mouse.move(1, 1);
-      expect(await page.getByRole("tooltip").count()).toBe(0);
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
       await expect(
         page.locator('[data-deck-card][class*="expanded"]'),
       ).toHaveCount(1);

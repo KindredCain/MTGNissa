@@ -201,9 +201,6 @@ func applyFileDB(db *DB, raw fileDB, prefix string) error {
 		}
 		db.MaxLifetime = v
 	}
-	if err := validateDB(*db, prefix); err != nil {
-		return err
-	}
 	return nil
 }
 

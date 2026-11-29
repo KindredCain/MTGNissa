@@ -28,8 +28,8 @@ type cursorPayload struct {
 	Position    cursorPosition `json:"p"`
 }
 
-func cursorFingerprint(kind string, id uint64, query, order string) string {
-	raw, _ := json.Marshal([]any{kind, id, query, order})
+func cursorFingerprint(kind, query, order string) string {
+	raw, _ := json.Marshal([]string{kind, query, order})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }

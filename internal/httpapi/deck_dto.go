@@ -190,11 +190,7 @@ type parsedDeckResponse struct {
 
 func newDeckContext(item model.DeckEditCardContext) deckContextResponse {
 	stats := item.Statistics
-	oracle := ""
-	if item.Card.OracleID != nil {
-		oracle = *item.Card.OracleID
-	}
-	return deckContextResponse{PrintingUUID: item.Card.PrintingUUID, OracleID: oracle, Card: newCardSummary(item.Card), Faces: newCardFaces(item.Faces), TypeGroup: item.TypeGroup,
+	return deckContextResponse{PrintingUUID: item.Card.PrintingUUID, OracleID: *item.Card.OracleID, Card: newCardSummary(item.Card), Faces: newCardFaces(item.Faces), TypeGroup: item.TypeGroup,
 		OwnedQuantity:      item.OwnedQuantity,
 		OtherDecksQuantity: item.OtherDecksQuantity, OtherDecksCount: item.OtherDecksCount,
 		Statistics: deckStatisticsResponse{CMC: stats.CMC, ManaCost: stats.ManaCost, Colors: append([]string{}, stats.Colors...), ProducedMana: append([]string{}, stats.ProducedMana...), TypeGroups: append([]string{}, stats.TypeGroups...), OracleTags: append([]string{}, stats.OracleTags...), IsLand: stats.IsLand, CanBeCommander: stats.CanBeCommander}}

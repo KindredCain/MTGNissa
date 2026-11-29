@@ -32,7 +32,7 @@ type errorDetailDTO struct {
 
 // WriteJSON writes a successful response using the common API envelope.
 func WriteJSON(c *gin.Context, status int, data any) {
-	if c.Request != nil && errors.Is(c.Request.Context().Err(), context.DeadlineExceeded) {
+	if errors.Is(c.Request.Context().Err(), context.DeadlineExceeded) {
 		WriteAppError(c, context.DeadlineExceeded)
 		return
 	}
@@ -44,16 +44,10 @@ func WriteJSON(c *gin.Context, status int, data any) {
 	})
 }
 
-// WriteAppError maps an application error to a client-safe common API envelope.
+// WriteAppError maps a non-nil application error to a client-safe common API envelope.
 func WriteAppError(c *gin.Context, err error) {
-	if c.Request != nil && errors.Is(c.Request.Context().Err(), context.DeadlineExceeded) {
-		if err == nil {
-			err = context.DeadlineExceeded
-		}
+	if errors.Is(c.Request.Context().Err(), context.DeadlineExceeded) {
 		err = apperror.Wrap(apperror.CodeRequestTimeout, "request execution timed out", err)
-	}
-	if err == nil {
-		err = apperror.New(apperror.CodeInternalError, "internal server error")
 	}
 	_ = c.Error(err)
 

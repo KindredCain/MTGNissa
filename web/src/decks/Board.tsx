@@ -44,9 +44,7 @@ type Selection = { id: string; fixed: boolean };
 type PreviewBubbleProps = {
   preview: Preview;
   deck?: Deck;
-  variant?: "text" | "image";
   back?: boolean;
-  in_modal?: boolean;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
 };
@@ -715,8 +713,8 @@ function DraggableCard({
     </div>
   );
 }
-export function PreviewBubble(props: PreviewBubbleProps) {
-  if (!props.preview.exception && props.variant !== "image") {
+function PreviewBubble(props: PreviewBubbleProps) {
+  if (!props.preview.exception) {
     const card = props.preview.card;
     return (
       <CardTextPreview
@@ -731,202 +729,127 @@ export function PreviewBubble(props: PreviewBubbleProps) {
           faces={card.faces}
           back={props.back}
           distinct_back={card.card.images.has_distinct_back}
-          fallback_name={card.card.display_name}
         />
       </CardTextPreview>
     );
   }
-  return <ContextPreviewBubble {...props} />;
+  return <ExceptionPreviewBubble {...props} />;
 }
 
-function ContextPreviewBubble({
+function ExceptionPreviewBubble({
   preview,
   deck,
-  variant = "text",
-  back = false,
-  in_modal = false,
   onPointerEnter,
   onPointerLeave,
 }: PreviewBubbleProps) {
-  const { rect, bounds, viewport } = usePreviewBounds(preview.anchor),
-    element = useRef<HTMLDivElement>(null),
-    [height, setHeight] = useState(340);
-  const { card, exception } = preview;
-  useEffect(() => {
-    const node = element.current;
-    if (!node) return;
-    const observer = new ResizeObserver(() => setHeight(node.offsetHeight));
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [variant, exception]);
+  const { rect, bounds } = usePreviewBounds(preview.anchor);
+  const { card } = preview;
   if (!rect) return null;
   const max_height = Math.min(480, bounds.bottom - bounds.top);
   if (max_height < 48) return null;
-  const width = exception ? 232 : 440,
-    left =
-      rect.right + 12 + width < bounds.right
-        ? rect.right + 12
-        : Math.max(bounds.left, rect.left - width - 12);
-  const top = Math.max(
-    bounds.top,
-    Math.min(
-      rect.top,
-      bounds.bottom - Math.min(exception ? 92 : height, max_height),
-    ),
-  );
   const current =
     deck?.sections
       .filter((section) => section.type !== "maybeboard")
       .flatMap((section) => section.cards)
       .filter((item) => item.oracle_id === card.oracle_id)
       .reduce((sum, item) => sum + item.quantity, 0) ?? card.quantity;
-  if (exception) {
-    const opens_right = rect.right + 4 + 232 <= bounds.right;
-    const hint_left = opens_right ? rect.right + 4 : rect.left - 4 - 232;
-    const hint_top = Math.max(
-      bounds.top,
-      Math.min(rect.top - 5, bounds.bottom - Math.min(92, max_height)),
-    );
-    const arrow_top = Math.max(
-      6,
-      Math.min(
-        Math.min(92, max_height) - 18,
-        rect.top + rect.height / 2 - hint_top - 6,
-      ),
-    );
-    const usage = card.exception?.type === "deck_usage";
-    return (
-      <div
-        className={`${styles.exceptionInfo} ${usage ? styles.exceptionUsage : ""}`}
-        data-deck-preview
-        data-exception-side={opens_right ? "right" : "left"}
-        style={
-          {
-            left: Math.max(bounds.left, hint_left),
-            top: hint_top,
-            maxHeight: max_height,
-            "--exception-arrow-top": `${arrow_top}px`,
-          } as CSSProperties
-        }
-        tabIndex={0}
-        onPointerEnter={onPointerEnter}
-        onPointerLeave={onPointerLeave}
-        onFocus={onPointerEnter}
-        onBlur={onPointerLeave}
-      >
-        <svg
-          className={styles.exceptionArrow}
-          width="7"
-          height="12"
-          viewBox="0 0 7 12"
-          aria-hidden="true"
-        >
-          <path d={opens_right ? "M7 0 1 6 7 12" : "M0 0 6 6 0 12"} />
-        </svg>
-        <div className={styles.exceptionContent}>
-          <div className={styles.exceptionTitle}>
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              {usage ? (
-                <>
-                  <path d="m12 3 10 5-10 5L2 8Z" />
-                  <path d="m2 12 10 5 10-5M2 16l10 5 10-5" />
-                </>
-              ) : (
-                <>
-                  <path d="M10.3 3.9 2 18.2A2 2 0 0 0 3.7 21h16.6a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z" />
-                  <path d="M12 9v4m0 4h.01" />
-                </>
-              )}
-            </svg>
-            <span>
-              {exception_names[usage ? "deck_usage" : "shortage"]}{" "}
-              {card.exception?.missing_quantity}
-            </span>
-          </div>
-          <div className={styles.exceptionMetrics}>
-            {[
-              ["当前卡组", current],
-              ["实际拥有", card.owned_quantity],
-              [
-                "所有卡组合计",
-                deck
-                  ? current + card.other_decks_quantity
-                  : card.all_decks_quantity,
-              ],
-              [
-                "使用卡组",
-                deck
-                  ? card.other_decks_count + (current > 0 ? 1 : 0)
-                  : card.using_decks,
-              ],
-            ].map(([name, value]) => (
-              <div key={name}>
-                {name}
-                <strong>
-                  {value} {name === "使用卡组" ? "个" : "张"}
-                </strong>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const opens_right = rect.right + 4 + 232 <= bounds.right;
+  const hint_left = opens_right ? rect.right + 4 : rect.left - 4 - 232;
+  const hint_top = Math.max(
+    bounds.top,
+    Math.min(rect.top - 5, bounds.bottom - Math.min(92, max_height)),
+  );
+  const arrow_top = Math.max(
+    6,
+    Math.min(
+      Math.min(92, max_height) - 18,
+      rect.top + rect.height / 2 - hint_top - 6,
+    ),
+  );
+  const usage = card.exception?.type === "deck_usage";
   return (
     <div
-      ref={element}
-      role="tooltip"
+      className={`${styles.exceptionInfo} ${usage ? styles.exceptionUsage : ""}`}
       data-deck-preview
-      className={styles.bubble}
+      data-exception-side={opens_right ? "right" : "left"}
       style={
         {
-          // A centered modal's transform establishes the portal's containing block.
-          left: in_modal
-            ? `calc(50% + ${left - viewport.left - viewport.width / 2}px)`
-            : left,
-          top: in_modal
-            ? `calc(50% + ${top - viewport.top - viewport.height / 2}px)`
-            : top,
-          "--bubble-max-height": `${max_height}px`,
+          left: Math.max(bounds.left, hint_left),
+          top: hint_top,
+          maxHeight: max_height,
+          "--exception-arrow-top": `${arrow_top}px`,
         } as CSSProperties
       }
+      tabIndex={0}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
-      onFocusCapture={onPointerEnter}
-      onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget))
-          onPointerLeave?.();
-      }}
+      onFocus={onPointerEnter}
+      onBlur={onPointerLeave}
     >
-      <CardImage
-        className={styles.deckImage}
-        images={card.card.images}
-        name={card.card.display_name}
-        back={back}
-      />
-      <div className={styles.bubbleText} tabIndex={0} aria-label="卡牌说明">
-        <PreviewText card={card} back={back} />
+      <svg
+        className={styles.exceptionArrow}
+        width="7"
+        height="12"
+        viewBox="0 0 7 12"
+        aria-hidden="true"
+      >
+        <path d={opens_right ? "M7 0 1 6 7 12" : "M0 0 6 6 0 12"} />
+      </svg>
+      <div className={styles.exceptionContent}>
+        <div className={styles.exceptionTitle}>
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            {usage ? (
+              <>
+                <path d="m12 3 10 5-10 5L2 8Z" />
+                <path d="m2 12 10 5 10-5M2 16l10 5 10-5" />
+              </>
+            ) : (
+              <>
+                <path d="M10.3 3.9 2 18.2A2 2 0 0 0 3.7 21h16.6a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+                <path d="M12 9v4m0 4h.01" />
+              </>
+            )}
+          </svg>
+          <span>
+            {exception_names[usage ? "deck_usage" : "shortage"]}{" "}
+            {card.exception?.missing_quantity}
+          </span>
+        </div>
+        <div className={styles.exceptionMetrics}>
+          {[
+            ["当前卡组", current],
+            ["实际拥有", card.owned_quantity],
+            [
+              "所有卡组合计",
+              deck
+                ? current + card.other_decks_quantity
+                : card.all_decks_quantity,
+            ],
+            [
+              "使用卡组",
+              deck
+                ? card.other_decks_count + (current > 0 ? 1 : 0)
+                : card.using_decks,
+            ],
+          ].map(([name, value]) => (
+            <div key={name}>
+              {name}
+              <strong>
+                {value} {name === "使用卡组" ? "个" : "张"}
+              </strong>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
-  );
-}
-
-function PreviewText({ card, back }: { card: DeckCard; back: boolean }) {
-  return (
-    <CardFaceText
-      faces={card.faces}
-      back={back}
-      distinct_back={card.card.images.has_distinct_back}
-      fallback_name={card.card.display_name}
-    />
   );
 }

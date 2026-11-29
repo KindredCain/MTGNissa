@@ -37,10 +37,7 @@ var codeColorOrder = map[string]int{
 }
 
 // ParseCode resolves every card line before returning a complete, unsaved parsed deck.
-func (s *Service) ParseCode(ctx context.Context, id uint64, source string) (model.ParsedDeck, error) {
-	if _, err := s.identity(ctx, id); err != nil {
-		return model.ParsedDeck{}, safeError(err)
-	}
+func (s *Service) ParseCode(ctx context.Context, source string) (model.ParsedDeck, error) {
 	if err := validateCode(source); err != nil {
 		return model.ParsedDeck{}, err
 	}

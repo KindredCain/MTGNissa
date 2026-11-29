@@ -26,20 +26,15 @@ type deckService interface {
 	Copy(context.Context, uint64, string) (model.DeckIdentity, bool, error)
 	Save(context.Context, uint64, model.DeckSave) (model.DeckDetail, error)
 	Delete(context.Context, uint64) error
-	ParseCode(context.Context, uint64, string) (model.ParsedDeck, error)
-	SearchCards(context.Context, uint64, model.DeckSearchParams) (model.DeckCandidatePage, error)
-	CandidatePreview(context.Context, uint64, string, bool) (model.CardImagePreview, error)
-	NameSuggestions(context.Context, uint64, string) ([]string, error)
+	ParseCode(context.Context, string) (model.ParsedDeck, error)
+	SearchCards(context.Context, model.DeckSearchParams) (model.DeckCandidatePage, error)
+	CandidatePreview(context.Context, string, bool) (model.CardImagePreview, error)
+	NameSuggestions(context.Context, string) ([]string, error)
 	CardContexts(context.Context, uint64, []string) ([]model.DeckEditCardContext, error)
 }
 
 func getDeckCandidatePreview(service deckService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		deck, err := deckID(c.Param("deck_id"))
-		if err != nil {
-			httpresponse.WriteAppError(c, err)
-			return
-		}
 		id, err := printingID(c.Param("printing_uuid"))
 		if err != nil {
 			httpresponse.WriteAppError(c, err)
@@ -54,7 +49,7 @@ func getDeckCandidatePreview(service deckService) gin.HandlerFunc {
 			httpresponse.WriteAppError(c, validationError("base_image", "must_be_boolean"))
 			return
 		}
-		preview, err := service.CandidatePreview(c.Request.Context(), deck, id, len(values) == 1 && values[0] == "true")
+		preview, err := service.CandidatePreview(c.Request.Context(), id, len(values) == 1 && values[0] == "true")
 		if err != nil {
 			httpresponse.WriteAppError(c, err)
 			return
@@ -323,11 +318,6 @@ func parseDeckSave(request deckSaveRequest) (model.DeckSave, error) {
 
 func parseDeckCode(service deckService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id, err := deckID(c.Param("deck_id"))
-		if err != nil {
-			httpresponse.WriteAppError(c, err)
-			return
-		}
 		var request deckCodeRequest
 		if err := decodeCardRequest(c.Request.Body, &request); err != nil {
 			httpresponse.WriteAppError(c, err)
@@ -337,7 +327,7 @@ func parseDeckCode(service deckService) gin.HandlerFunc {
 			httpresponse.WriteAppError(c, validationError("source_text", "required"))
 			return
 		}
-		parsed, err := service.ParseCode(c.Request.Context(), id, *request.SourceText)
+		parsed, err := service.ParseCode(c.Request.Context(), *request.SourceText)
 		if err != nil {
 			httpresponse.WriteAppError(c, err)
 			return
@@ -348,17 +338,12 @@ func parseDeckCode(service deckService) gin.HandlerFunc {
 
 func searchDeckCards(service deckService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id, err := deckID(c.Param("deck_id"))
-		if err != nil {
-			httpresponse.WriteAppError(c, err)
-			return
-		}
 		params, err := parseDeckSearchQuery(c.Request.URL.Query())
 		if err != nil {
 			httpresponse.WriteAppError(c, err)
 			return
 		}
-		page, err := service.SearchCards(c.Request.Context(), id, params)
+		page, err := service.SearchCards(c.Request.Context(), params)
 		if err != nil {
 			httpresponse.WriteAppError(c, err)
 			return
@@ -369,17 +354,12 @@ func searchDeckCards(service deckService) gin.HandlerFunc {
 
 func deckNameSuggestions(service deckService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id, err := deckID(c.Param("deck_id"))
-		if err != nil {
-			httpresponse.WriteAppError(c, err)
-			return
-		}
 		query := c.Request.URL.Query()
 		if err := validateDeckQuery(query, "q"); err != nil {
 			httpresponse.WriteAppError(c, err)
 			return
 		}
-		names, err := service.NameSuggestions(c.Request.Context(), id, query.Get("q"))
+		names, err := service.NameSuggestions(c.Request.Context(), query.Get("q"))
 		if err != nil {
 			httpresponse.WriteAppError(c, err)
 			return

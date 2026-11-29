@@ -19,7 +19,7 @@ import {
 import styles from "../cards/cards.module.css";
 import { Icon } from "../ui/Icon";
 export function Component() {
-  const { set_code = "" } = useParams(),
+  const set_code = useParams().set_code!,
     client = useQueryClient(),
     pending_search = useRef<QueryKey | null>(null);
   const { params, update } = useURLState(async (next, current) => {
@@ -126,7 +126,7 @@ function SetCardResults({ cards }: { cards: Card[] }) {
   );
 }
 export function TokenComponent() {
-  const { set_code = "" } = useParams();
+  const set_code = useParams().set_code!;
   return <Tokens key={set_code} set_code={set_code} />;
 }
 function Tokens({ set_code }: { set_code: string }) {
