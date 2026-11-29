@@ -19,6 +19,15 @@ node scripts/build.mjs
 
 构建产物输出到 `bin/`。
 
+如需打包 Docker 镜像并导出离线包，在仓库根目录执行，将 `<version>` 替换为实际版本号：
+
+```powershell
+docker build --platform linux/amd64 -t mtgnissa:<version> .
+docker save -o mtgnissa-<version>-linux-amd64.tar mtgnissa:<version>
+```
+
+镜像构建会自动完成前后端打包，无需先构建可执行文件。将离线包上传到服务器后，执行 `docker load -i mtgnissa-<version>-linux-amd64.tar` 导入。
+
 ## 部署
 
 将 [`config.example.yaml`](config.example.yaml) 保存为宿主机挂载目录下的 `conf/mtgnissa.yaml`，容器默认读取 `/data/conf/mtgnissa.yaml`。
