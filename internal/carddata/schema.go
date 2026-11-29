@@ -51,7 +51,6 @@ const (
 	kindStringArray
 	kindRawJSONText
 	kindRulingKey
-	kindAutoIncrement
 	kindDerivedNumber
 )
 
@@ -68,12 +67,10 @@ type indexSpec struct {
 }
 
 type spec struct {
-	table            tableName
-	key              []string
-	columns          []columnSpec
-	indexes          []indexSpec
-	allowExtraRows   bool
-	autoIncrementKey bool
+	table   tableName
+	key     []string
+	columns []columnSpec
+	indexes []indexSpec
 }
 
 func col(name, ddl string, kind columnKind) columnSpec {

@@ -370,7 +370,6 @@ func (m *Manager) importFile(ctx context.Context, s sourceSpec, tableNames map[t
 	const batchSize = 250
 	rows := make([]importRow, 0, batchSize)
 	derivedRowsByTable := make(map[tableName][]importRow)
-	seenSets := make(map[string]string)
 	seenTagRelations := make(map[string]struct{})
 	tableSpecs := make(map[tableName]spec, len(allTableSpecs()))
 	for _, table := range allTableSpecs() {
@@ -437,18 +436,6 @@ func (m *Manager) importFile(ctx context.Context, s sourceSpec, tableNames map[t
 					}
 					seenTagRelations[relationKey] = struct{}{}
 				}
-				if table == tableScryfallSet {
-					setID := fmt.Sprint(derivedRow.values[0])
-					signatureJSON, _ := json.Marshal(derivedRow.values[1:])
-					signature := string(signatureJSON)
-					if previous, exists := seenSets[setID]; exists {
-						if previous != signature {
-							return inserted, fail(s.file, line, fmt.Errorf("inconsistent metadata for set %s", setID))
-						}
-						continue
-					}
-					seenSets[setID] = signature
-				}
 				derivedRowsByTable[table] = append(derivedRowsByTable[table], derivedRow)
 			}
 		}
@@ -475,23 +462,16 @@ func insertRows(ctx context.Context, db *sql.DB, table string, s spec, rows []im
 	if len(rows) == 0 {
 		return nil
 	}
-	columnIndexes := make([]int, 0, len(s.columns))
 	columns := make([]string, 0, len(s.columns))
-	for i, column := range s.columns {
-		if column.kind == kindAutoIncrement {
-			continue
-		}
-		columnIndexes = append(columnIndexes, i)
+	for _, column := range s.columns {
 		columns = append(columns, column.name)
 	}
-	args := make([]any, 0, len(rows)*len(columnIndexes))
+	args := make([]any, 0, len(rows)*len(columns))
 	values := make([]string, len(rows))
-	placeholder := "(" + strings.TrimSuffix(strings.Repeat("?,", len(columnIndexes)), ",") + ")"
+	placeholder := "(" + strings.TrimSuffix(strings.Repeat("?,", len(columns)), ",") + ")"
 	for i, row := range rows {
 		values[i] = placeholder
-		for _, columnIndex := range columnIndexes {
-			args = append(args, row.values[columnIndex])
-		}
+		args = append(args, row.values...)
 	}
 	_, err := db.ExecContext(ctx, "INSERT INTO "+quote(table)+" ("+quotedList(columns)+") VALUES "+strings.Join(values, ","), args...)
 	return err
@@ -842,9 +822,6 @@ func remapCardTranslationRows(ctx context.Context, db *sql.DB, bridgeTable strin
 			cardIDIndex = i
 			break
 		}
-	}
-	if cardIDIndex < 0 {
-		return nil, errors.New("card_translation card_id column is not defined")
 	}
 	placeholders := make([]string, len(rows))
 	args := make([]any, len(rows))

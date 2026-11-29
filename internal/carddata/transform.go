@@ -100,10 +100,6 @@ func rowValuesFor(obj map[string]json.RawMessage, tableSpec spec, input sourceSp
 	known := make(map[string]struct{}, len(tableSpec.columns)+len(input.extraFields))
 	values := make([]any, len(tableSpec.columns))
 	for i, column := range tableSpec.columns {
-		if column.kind == kindAutoIncrement {
-			values[i] = nil
-			continue
-		}
 		if column.kind == kindDerivedNumber {
 			continue
 		}
@@ -301,9 +297,6 @@ func columnValue(raw json.RawMessage, column columnSpec) (any, error) {
 		}
 		return strings.Join(values, ","), nil
 	case kindRawJSONText:
-		if !json.Valid(raw) {
-			return nil, fmt.Errorf("invalid JSON value")
-		}
 		var compact bytes.Buffer
 		if err := json.Compact(&compact, raw); err != nil {
 			return nil, err
@@ -315,8 +308,6 @@ func columnValue(raw json.RawMessage, column columnSpec) (any, error) {
 			return nil, err
 		}
 		return rulingKey(value), nil
-	case kindAutoIncrement:
-		return nil, nil
 	default:
 		return nil, fmt.Errorf("unsupported column kind %d", column.kind)
 	}

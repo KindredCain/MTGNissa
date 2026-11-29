@@ -242,7 +242,7 @@ func TestZHSRulingColumnMapping(t *testing.T) {
 		}
 	}
 	rulingSpec := mustTableSpec(rulingSource.table)
-	if rulingSpec.allowExtraRows || strings.Join(rulingSpec.key, ",") != "ruling_key" {
+	if strings.Join(rulingSpec.key, ",") != "ruling_key" {
 		t.Fatalf("zhs ruling spec = %#v", rulingSpec)
 	}
 	obj := map[string]json.RawMessage{

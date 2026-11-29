@@ -72,7 +72,6 @@ func (m *Manager) verifyImportedData(ctx context.Context, id string, results []F
 		if s.kind != sourceRows {
 			continue
 		}
-		tableSpec := mustTableSpec(s.table)
 		tableStartedAt := time.Now()
 		expectedRows := results[i].InsertedRows
 		m.setProgress(s.file, 0, expectedRows)
@@ -80,7 +79,7 @@ func (m *Manager) verifyImportedData(ctx context.Context, id string, results []F
 		if err := m.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+quote(tableNames[s.table])).Scan(&count); err != nil {
 			return stageFail(StageVerifying, s.file, 0, err)
 		}
-		if (!tableSpec.allowExtraRows && count != expectedRows) || (tableSpec.allowExtraRows && count < expectedRows) {
+		if count != expectedRows {
 			return stageFail(StageVerifying, s.file, 0, fmt.Errorf("row count mismatch: expected %d, inserted %d", expectedRows, count))
 		}
 		m.setProgress(s.file, count, expectedRows)

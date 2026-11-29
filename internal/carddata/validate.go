@@ -103,16 +103,14 @@ func validateFile(ctx context.Context, dir string, s sourceSpec, progress func(i
 		if s.kind != sourceLegacyCardBridge {
 			tableSpec = mustTableSpec(s.table)
 		}
-		if !tableSpec.autoIncrementKey {
-			key, err := relationalKey(values, tableSpec)
-			if err != nil {
-				return FileResult{}, fail(s.file, line, err)
-			}
-			if _, exists := seen[key]; exists {
-				return FileResult{}, fail(s.file, line, fmt.Errorf("duplicate unique key %q", key))
-			}
-			seen[key] = struct{}{}
+		key, err := relationalKey(values, tableSpec)
+		if err != nil {
+			return FileResult{}, fail(s.file, line, err)
 		}
+		if _, exists := seen[key]; exists {
+			return FileResult{}, fail(s.file, line, fmt.Errorf("duplicate unique key %q", key))
+		}
+		seen[key] = struct{}{}
 	}
 	if err := scanner.Err(); err != nil {
 		return FileResult{}, fail(s.file, line+1, err)
