@@ -1,0 +1,34 @@
+services:
+  mtgnissa:
+    image: ${MTGNISSA_IMAGE:-mtgnissa:local}
+    pull_policy: never
+    restart: unless-stopped
+    ports:
+      - "${MTGNISSA_BIND_IP:-127.0.0.1}:${MTGNISSA_PORT:-8080}:8080"
+    environment:
+      CONFIG_FILE: /data/conf/mtgnissa.yaml
+      HTTP_ADDR: ":8080"
+      LOG_DIR: /data/logs
+    volumes:
+      - type: bind
+        source: ${MTGNISSA_DATA_DIR:-./data}
+        target: /data
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m,mode=1777
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 45s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

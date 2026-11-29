@@ -1,0 +1,26 @@
+# Only send build inputs; runtime configuration, credentials and card data stay out.
+**
+!go.mod
+!go.sum
+!scripts/
+!scripts/build.mjs
+!docker/
+!docker/entrypoint.sh
+!cmd/
+!cmd/**
+!internal/
+!internal/**
+!migrations/
+!migrations/**
+!docs/
+!docs/openapi.json
+!web/
+!web/**
+internal/ui/dist/
+web/node_modules/
+web/dist/
+web/coverage/
+web/playwright-report/
+web/test-results/
+web/.env*
+web/*.tsbuildinfo
