@@ -54,7 +54,7 @@ func TestSearchItemsExposeOnlyEntryNameAndImages(t *testing.T) {
 	front, back := "front.jpg", "back.jpg"
 	page := newSearchPage(model.SearchPage{Items: []model.SearchCard{{
 		PrintingUUID: "main-printing", DisplayName: "译名",
-		Images: model.CardImages{FrontURL: &front, BackURL: &back},
+		Images: model.CardImages{FrontURLs: []string{front}, BackURLs: []string{back}},
 	}}})
 	raw, err := json.Marshal(page.Items[0])
 	if err != nil {

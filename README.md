@@ -21,37 +21,34 @@ node scripts/build.mjs
 
 ## 部署
 
-推荐复制 [`config.example.yaml`](config.example.yaml) 到部署主机，并以只读方式挂载：
+将 [`config.example.yaml`](config.example.yaml) 保存为宿主机挂载目录下的 `conf/mtgnissa.yaml`，容器默认读取 `/data/conf/mtgnissa.yaml`。
 
-```bash
-docker run \
-  -v /srv/mtgnissa/config.yaml:/config/mtgnissa.yaml:ro \
-  -v /srv/mtgnissa/card-data:/data/card-data:ro \
-  -v /srv/mtgnissa/logs:/data/logs \
-  your-image -config /config/mtgnissa.yaml
+启动容器时，将一个宿主机目录整体挂载到 `/data`。配置目录和文件需提前准备并允许容器读取；其他目录由容器创建。挂载目录结构如下：
+
+```text
+data/
+├── conf/
+│   └── mtgnissa.yaml    # 配置文件
+├── card-data/           # 卡牌导入文件
+├── exports/             # 预留导出目录
+└── logs/                # 初始化失败等文件日志
 ```
 
-也可以设置 `CONFIG_FILE=/config/mtgnissa.yaml`，此时不需要传 `-config`。命令行参数优先于 `CONFIG_FILE`。
+宿主机目录位置和映射端口在启动容器时指定，容器默认监听 `8080`。普通运行日志通过容器日志查看。
 
-`log.dir` 指定统一日志目录，默认 `logs`，可由 `LOG_DIR` 覆盖。初始化失败文件是该目录下的一类日志；普通运行日志当前输出到标准输出。启动时在 App DB 迁移之后执行统一初始化阶段，完成后才监听 HTTP。映射更新的单条失败保留待同步状态，写入带 UTC 时间戳的 `card_print_ref_init_failures_*.log` 文件；全部成功时不生成失败文件。
+配置中的特有参数：
 
-加载顺序为：内置默认值 → YAML 文件 → 环境变量。可选的 `app.display_name` 用于页面标识当前是谁的卡牌库，默认是空字符串，也可由 `APP_DISPLAY_NAME` 覆盖。`app.timezone` 是页面时间展示、操作日志自然日查询及每日汇总的权威时区，使用 IANA 时区名称，默认是 `UTC`，也可由 `APP_TIMEZONE` 覆盖；它不修改数据库会话时区。数据库密码等敏感值可以不写入文件，而通过 `CARD_DB_PASSWORD`、`APP_DB_PASSWORD` 或 Docker Secret 注入。原有的 `HTTP_ADDR`、`CARD_DB_*`、`APP_DB_*`、`CARD_DATA_*` 环境变量仍然可用。
-
-卡牌数据加载能力默认关闭。需要使用时，在 YAML 中配置只读数据目录并显式启用：
-
-```yaml
-card_data:
-  dir: /data/card-data
-  load_enabled: true
-```
-
-该目录必须包含以下九个文件，具体字段和处理规则见[新数据字典](docs/card-data-dictionary.md)：
-
-- 标准 JSON：`AllPrintings.json`，提供普通卡、Token、系列、英文裁定和赛制等元数据。
-- 旧 NDJSON：`scryfall_card.json`、`zhs_card.json`、`zhs_flavor.json`、`zhs_oracle.json`、`zhs_ruling.json`、`zhs_set.json`、`zhs_type.json`；其中 `scryfall_card.json` 只用于旧翻译 UUID 映射，不提供卡牌元数据。
-- 标准 JSONL：`oracle-tags.jsonl`。
-
-加载器按文件真实格式流式读取；旧 NDJSON 按字典移除一层重复转义，标准 JSON／JSONL 不应用该处理。`rulings.jsonl` 已废弃，不再需要。预览系列及其子系列整体排除，正式 Card DB 按新字典固定白名单原子替换。
+| 参数 | 作用 |
+| --- | --- |
+| `app.display_name` | 页面显示的卡牌库名称 |
+| `app.timezone` | 页面时间和操作日志日期统计使用的时区 |
+| `http.cursor_page_size` | 游标列表的每页数量 |
+| `log.dir` | 初始化等文件日志目录 |
+| `card_images.mtgch_enabled` | 启用 MTGCH 卡图来源，默认关闭 |
+| `card_data.dir` | 卡牌导入文件所在目录 |
+| `card_data.load_enabled` | 允许执行卡牌数据加载，默认关闭 |
+| `databases.card` | 卡牌数据库连接配置 |
+| `databases.app` | 个人数据库连接配置 |
 
 ## 接口说明
 

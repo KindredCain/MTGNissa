@@ -92,6 +92,8 @@ MTGNissa Docker 容器
 
 `internal/model` 保存共享业务模型及其查询参数和结果。类型按职责归属，跨层使用本身不要求移入 `model`；Store 专属查询参数可由 Store 定义并供 Service 使用。HTTP DTO、持久化实体和导入模型分别留在 `internal/httpapi`、`internal/appdata` 和 `internal/carddata`，实现细节留在所属模块。
 
+`internal/cardimage` 统一构建卡图候选，由启动层配置并注入 CardStore 和 Token Service，CardStore 及其读事务复用同一构建器。`config.CardImages` 只保存开关；总入口按代码固定的顺序调用已开启来源的方法，将结果依次追加，最后追加 Scryfall。各来源封装自己的地址规则，MTGCH 内部为中文图、基础图。构建器只处理已有 ID，不额外查库或请求图片。
+
 依赖方向为 `httpapi -> 业务 Service -> store`，Service 和 Store 都可引用 `model`；`model` 不反向引用 Service 或 Store。业务变更、版本选择、详情组织和跨业务编排由 Service 负责；Store 负责 SQL 查询、扫描与基础映射、锁定及持久化，也可封装系列语言和层级等查询结果整理。分层调整应保留合并查询、批量处理和一致性快照，避免不必要的数据库往返、读取和重复计算。Service 按现有 API 模块组织流程，`/cards/{printing_uuid}/collection_adjustments` 和 `/cards/{printing_uuid}/wishlist_state` 继续由 `cards.Service` 编排，分别调用收藏和愿望单存储能力。
 
 查询方案按真实数据规模下的整体成本取舍，兼顾数据库负载、应用内存和网络传输；性能改写以验证结果为依据。
@@ -173,7 +175,7 @@ Go 资源嵌入和页面托管归 `internal/ui`，由启动层通过 `http.Handl
 
 全局搜索和增牌正式搜索从语言印刷关联当前基础牌面，条件直接组合为当前记录的谓词；按命中印刷 UUID 游标分页，不按 Oracle 归一或计算总数。分页后仅补齐当前页所需展示数据，保留命中顺序和重复项。卡组代码解析、逻辑卡聚合与统计及 Oracle 查询可直接使用 `mtgnissa_card`。Token 使用 `mtgnissa_token` 独立读取；系列以 `mtgnissa_set.code` 为业务标识，层级唯一依据 `parent_code`。
 
-图片由后端解析为 `CardImageDTO`，前端不拼接地址；语言印刷缺少图片 ID 时仅图片来源回退基础卡图，不能改变业务 UUID、语言、分组、路由或个人状态。历史日志直接读取文字及身份快照，不以当前 Card DB 重新补齐或改写，也不保存或返回卡图。
+卡图由后端返回有序候选，前端只按顺序加载，不拼接地址或根据图片文字改变印刷语言与业务身份。图片由浏览器直接访问，Go 服务不下载或代理。历史日志直接读取文字及身份快照，不补查当前 Card DB，也不保存或返回卡图。
 
 卡牌加载按新字典读取九个文件：AllPrintings 标准 JSON、七个旧 NDJSON 及 Oracle Tags 标准 JSONL；旧卡文件只作翻译 UUID 桥，废弃 `rulings.jsonl` 不属于输入。加载使用固定白名单临时表和原子换表，不写 App DB，不依赖 Redis 或外部搜索引擎。
 
@@ -367,6 +369,15 @@ HTTP Server 停止接收新请求
 
 完整 YAML 示例见 [`config.example.yaml`](../config.example.yaml)。配置加载顺序为：内置默认值、YAML 文件、环境变量覆盖。
 
+卡图可选来源配置如下，省略时默认关闭 MTGCH：
+
+```yaml
+card_images:
+  mtgch_enabled: false
+```
+
+设置 `true` 启用 MTGCH，修改后重启服务并刷新页面。来源顺序由构建层固定，Scryfall 始终兜底，无需配置。
+
 主要环境变量覆盖项包括：
 
 ```text
@@ -381,6 +392,8 @@ APP_TIMEZONE
 CARD_DATA_DIR
 CARD_DATA_LOAD_ENABLED
 
+CARD_IMAGES_MTGCH_ENABLED
+
 CARD_DB_HOST
 CARD_DB_PORT
 CARD_DB_NAME
@@ -394,26 +407,23 @@ APP_DB_USER
 APP_DB_PASSWORD
 ```
 
-连接池参数分别使用 `CARD_DB_*` 和 `APP_DB_*` 前缀配置。YAML 是常规部署入口，数据库密码等敏感值可以只通过环境变量或 Docker Secret 注入。
+连接池参数分别使用 `CARD_DB_*` 和 `APP_DB_*` 前缀配置。YAML 是常规部署入口，数据库密码也可通过 `CARD_DB_PASSWORD` 和 `APP_DB_PASSWORD` 环境变量提供。
 
 数据库密码不得写入 Git 仓库、Dockerfile、Docker 镜像、默认配置文件或日志。
 
 ## Docker 部署
 
-最终镜像只包含 Go 可执行文件、前端构建产物以及运行所需的 CA 证书。程序入口导入标准库 `time/tzdata`，将 IANA 时区数据库嵌入可执行文件，独立部署不依赖宿主机安装时区数据。
+最终镜像包含 BusyBox 运行环境和嵌入前端资源的 Go 可执行文件，按服务器架构构建；Linux x86_64 对应 `linux/amd64`。程序通过标准库 `time/tzdata` 嵌入 IANA 时区数据库。
 
 容器要求：
 
-- 使用非 root 用户运行
-- 保持无状态
-- 不绑定业务数据卷
-- 日志输出到标准输出
-- 通过只读 YAML 文件读取配置，并支持环境变量覆盖
-- 提供健康检查接口
-- 支持优雅退出
-- 可以直接删除并重新创建
+- 宿主机一个目录整体挂载到 `/data`；`conf/mtgnissa.yaml` 由部署者提前准备，容器不初始化或覆盖配置。
+- 入口先创建 `card-data`、`exports` 和 `logs`，将这些目录的所属用户及组设为 `nissa:nissa`（UID/GID `30542:30542`），再切换身份运行 Go 程序；不要求宿主机存在同名用户。`exports` 目前为预留目录。
+- 挂载目录可写，配置需允许运行用户读取。业务数据保存在外部 MySQL，文件保存在挂载目录，重建容器时继续使用原目录。
+- 普通运行日志输出到标准输出，通过 `docker logs` 查看；初始化失败等文件日志写入 `/data/logs`。
+- 提供健康检查和优雅退出，容器停止宽限期建议设为 45 秒。
 
-数据库备份由外部 MySQL 部署体系负责，不由应用容器负责。
+镜像可以打包上传到服务器，通过 `docker load` 导入后启动，不依赖镜像仓库。配置与挂载说明见 [README](../README.md#部署)。数据库备份由外部 MySQL 部署体系负责。
 
 ## 安全边界
 

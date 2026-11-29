@@ -5,6 +5,8 @@ import (
 	"database/sql"
 
 	"github.com/jmoiron/sqlx"
+
+	"mtgnissa/internal/cardimage"
 )
 
 // AppTransactions runs service-defined operations in one application database transaction.
@@ -23,7 +25,8 @@ type AppTx struct {
 
 // CardTx provides Card DB queries bound to one read-only snapshot.
 type CardTx struct {
-	tx *sqlx.Tx
+	tx           *sqlx.Tx
+	imageBuilder cardimage.Builder
 }
 
 // NewAppTransactions creates the transaction entry point for the application database.
@@ -43,7 +46,10 @@ func (s *AppTransactions) WithAppRead(ctx context.Context, fn func(*AppTx) error
 
 // WithCardRead commits service-defined reads against one repeatable-read snapshot.
 func (s *CardStore) WithCardRead(ctx context.Context, fn func(*CardTx) error) error {
-	return withCardRead(ctx, s.db, fn)
+	return withCardRead(ctx, s.db, func(tx *CardTx) error {
+		tx.imageBuilder = s.imageBuilder
+		return fn(tx)
+	})
 }
 
 // WithCardRead commits Token queries against one service-defined read-only snapshot.

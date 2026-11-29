@@ -85,9 +85,9 @@ func (s *CardStore) ImagePreview(ctx context.Context, id string, baseImage bool)
 	if baseImage {
 		main.ImageID = main.SourceID
 	}
-	images := model.CardImages{FrontURL: picture(main.ImageID, "front")}
+	images := model.CardImages{FrontURLs: s.imageBuilder.URLs(main.SourceID, main.ImageID, "front")}
 	if distinctBack(main) {
-		images.BackURL = picture(main.ImageID, "back")
+		images.BackURLs = s.imageBuilder.URLs(main.SourceID, main.ImageID, "back")
 	}
 	return model.CardImagePreview{Images: images, Faces: previewFaces(rows)}, nil
 }
@@ -115,7 +115,7 @@ func (s *CardStore) Detail(ctx context.Context, id string) (model.CardDetailData
 	if err != nil {
 		return model.CardDetailData{}, err
 	}
-	card, faces := summarize(rows)
+	card, faces := summarize(rows, s.imageBuilder)
 	data := model.CardDetailData{Card: card, Faces: faces, Rulings: []model.Ruling{}, Tags: []model.OracleTagLabel{}}
 	condition := " WHERE c.set_code=? AND c.collector_number=? AND c.face_index IN (-1,0)"
 	args := []any{card.Set.Code, card.CollectorNumber}

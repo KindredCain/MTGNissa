@@ -29,8 +29,8 @@ type Token struct {
 	Name            string
 	CollectorNumber string
 	Layout          string
-	FrontURL        *string
-	BackURL         *string
+	FrontURLs       []string
+	BackURLs        []string
 }
 
 // TokenList contains the complete lightweight printings of a Token Set.

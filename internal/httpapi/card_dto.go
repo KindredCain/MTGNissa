@@ -20,9 +20,9 @@ type cardLanguageResponse struct {
 }
 
 type cardImagesResponse struct {
-	FrontURL        *string `json:"front_url"`
-	BackURL         *string `json:"back_url"`
-	HasDistinctBack bool    `json:"has_distinct_back"`
+	FrontURLs       []string `json:"front_urls"`
+	BackURLs        []string `json:"back_urls"`
+	HasDistinctBack bool     `json:"has_distinct_back"`
 }
 
 type cardSummaryResponse struct {
@@ -50,21 +50,21 @@ type cardListResponse struct {
 }
 
 type cardFaceResponse struct {
-	FaceIndex         int     `json:"face_index"`
-	Name              string  `json:"name"`
-	DisplayName       string  `json:"display_name"`
-	FlavorName        *string `json:"flavor_name"`
-	ManaCost          *string `json:"mana_cost"`
-	TypeLine          *string `json:"type_line"`
-	DisplayTypeLine   *string `json:"display_type_line"`
-	OracleText        *string `json:"oracle_text"`
-	DisplayOracleText *string `json:"display_oracle_text"`
-	FlavorText        *string `json:"flavor_text"`
-	DisplayFlavorText *string `json:"display_flavor_text"`
-	Power             *string `json:"power"`
-	Toughness         *string `json:"toughness"`
-	Loyalty           *string `json:"loyalty"`
-	ImageURL          *string `json:"image_url"`
+	FaceIndex         int      `json:"face_index"`
+	Name              string   `json:"name"`
+	DisplayName       string   `json:"display_name"`
+	FlavorName        *string  `json:"flavor_name"`
+	ManaCost          *string  `json:"mana_cost"`
+	TypeLine          *string  `json:"type_line"`
+	DisplayTypeLine   *string  `json:"display_type_line"`
+	OracleText        *string  `json:"oracle_text"`
+	DisplayOracleText *string  `json:"display_oracle_text"`
+	FlavorText        *string  `json:"flavor_text"`
+	DisplayFlavorText *string  `json:"display_flavor_text"`
+	Power             *string  `json:"power"`
+	Toughness         *string  `json:"toughness"`
+	Loyalty           *string  `json:"loyalty"`
+	ImageURLs         []string `json:"image_urls"`
 }
 
 type cardPreviewFaceResponse struct {
@@ -197,7 +197,7 @@ func newCardPreview(faces []model.CardPreviewFace) cardPreviewResponse {
 
 func newCardImagePreview(preview model.CardImagePreview) cardImagePreviewResponse {
 	return cardImagePreviewResponse{
-		Images:              cardImagesResponse{FrontURL: preview.Images.FrontURL, BackURL: preview.Images.BackURL, HasDistinctBack: preview.Images.BackURL != nil},
+		Images:              newCardImages(preview.Images),
 		cardPreviewResponse: newCardPreview(preview.Faces),
 	}
 }
@@ -230,7 +230,14 @@ func newCardSummary(c model.CardSummary) cardSummaryResponse {
 	return cardSummaryResponse{PrintingUUID: c.PrintingUUID, OracleID: c.OracleID, Name: c.Name, DisplayName: c.DisplayName,
 		Set: newCardSet(c.Set), CollectorNumber: c.CollectorNumber, Language: newCardLanguage(c.Language), ReleasedAt: cardDate(c.ReleasedAt),
 		CMC: c.CMC, ManaCost: c.ManaCost, Colors: append([]string{}, c.Colors...), Rarity: c.Rarity, Layout: c.Layout,
-		Images: cardImagesResponse{FrontURL: c.Images.FrontURL, BackURL: c.Images.BackURL, HasDistinctBack: c.Images.BackURL != nil}}
+		Images: newCardImages(c.Images)}
+}
+
+func newCardImages(images model.CardImages) cardImagesResponse {
+	return cardImagesResponse{
+		FrontURLs: append([]string{}, images.FrontURLs...), BackURLs: append([]string{}, images.BackURLs...),
+		HasDistinctBack: len(images.BackURLs) > 0,
+	}
 }
 
 func newCardList(list model.CardList) cardListResponse {
@@ -255,7 +262,7 @@ func newCardFaces(faces []model.CardFace) []cardFaceResponse {
 		r = append(r, cardFaceResponse{FaceIndex: f.FaceIndex, Name: f.Name, DisplayName: f.DisplayName,
 			FlavorName: f.FlavorName, ManaCost: f.ManaCost,
 			TypeLine: f.TypeLine, DisplayTypeLine: f.DisplayTypeLine, OracleText: f.OracleText, DisplayOracleText: f.DisplayOracleText,
-			FlavorText: f.FlavorText, DisplayFlavorText: f.DisplayFlavorText, Power: f.Power, Toughness: f.Toughness, Loyalty: f.Loyalty, ImageURL: f.ImageURL})
+			FlavorText: f.FlavorText, DisplayFlavorText: f.DisplayFlavorText, Power: f.Power, Toughness: f.Toughness, Loyalty: f.Loyalty, ImageURLs: append([]string{}, f.ImageURLs...)})
 	}
 	return r
 }

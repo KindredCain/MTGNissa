@@ -9,6 +9,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"mtgnissa/internal/apperror"
+	"mtgnissa/internal/cardimage"
 	"mtgnissa/internal/model"
 )
 
@@ -66,10 +67,10 @@ func (s *CardTx) CardLanguage(ctx context.Context, language string) (*model.Lang
 func (s *CardTx) SetCards(ctx context.Context, set model.SetRef, language model.Language, query string) ([]model.CardSummary, error) {
 	return readSetSummaries(ctx, s.tx,
 		setRow{Code: set.Code, Name: set.Name, DisplayName: set.DisplayName, ReleasedAt: set.ReleasedAt},
-		languageRow{Code: language.Code, SortOrder: language.SortOrder}, query)
+		languageRow{Code: language.Code, SortOrder: language.SortOrder}, query, s.imageBuilder)
 }
 
-func readSetSummaries(ctx context.Context, tx *sqlx.Tx, set setRow, language languageRow, name string) ([]model.CardSummary, error) {
+func readSetSummaries(ctx context.Context, tx *sqlx.Tx, set setRow, language languageRow, name string, imageBuilder cardimage.Builder) ([]model.CardSummary, error) {
 	var sources []string
 	if name != "" {
 		pattern := strings.NewReplacer("=", "==", "%", "=%", "_", "=_").Replace(name)
@@ -101,7 +102,7 @@ func readSetSummaries(ctx context.Context, tx *sqlx.Tx, set setRow, language lan
 	if err := tx.SelectContext(ctx, &faces, query, args...); err != nil {
 		return nil, err
 	}
-	return setSummaries(faces, printings, set, language), nil
+	return setSummaries(faces, printings, set, language, imageBuilder), nil
 }
 
 func setListQuery(query string, args []any, sources []string) (string, []any, error) {
@@ -112,7 +113,7 @@ func setListQuery(query string, args []any, sources []string) (string, []any, er
 	return sqlx.In(query, args...)
 }
 
-func setSummaries(faces []setFaceRow, printings []setPrintingRow, set setRow, language languageRow) []model.CardSummary {
+func setSummaries(faces []setFaceRow, printings []setPrintingRow, set setRow, language languageRow, imageBuilder cardimage.Builder) []model.CardSummary {
 	byFace := make(map[string]setPrintingRow, len(printings))
 	for _, printing := range printings {
 		byFace[printing.FaceUUID] = printing
@@ -143,7 +144,7 @@ func setSummaries(faces []setFaceRow, printings []setPrintingRow, set setRow, la
 	}
 	items := make([]model.CardSummary, 0)
 	for _, group := range groupFaces(rows) {
-		card, _ := summarize(group)
+		card, _ := summarize(group, imageBuilder)
 		items = append(items, card)
 	}
 	sortSummaries(items)

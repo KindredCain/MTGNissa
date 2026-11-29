@@ -2883,33 +2883,29 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "front_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "front_urls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Ordered image candidates; try each URL after a load failure. An empty array means no image is available."
           },
-          "back_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "back_urls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Ordered image candidates; try each URL after a load failure. An empty array means no image is available."
           },
           "has_distinct_back": {
             "type": "boolean"
           }
         },
         "required": [
-          "front_url",
-          "back_url",
+          "front_urls",
+          "back_urls",
           "has_distinct_back"
         ]
       },
@@ -3173,15 +3169,13 @@
               }
             ]
           },
-          "image_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "image_urls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Ordered image candidates; try each URL after a load failure. An empty array means no image is available."
           }
         },
         "required": [
@@ -3199,7 +3193,7 @@
           "power",
           "toughness",
           "loyalty",
-          "image_url"
+          "image_urls"
         ]
       },
       "QuantityResponse": {
@@ -5280,33 +5274,29 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "front_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "front_urls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Ordered image candidates; try each URL after a load failure. An empty array means no image is available."
           },
-          "back_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "back_urls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Ordered image candidates; try each URL after a load failure. An empty array means no image is available."
           },
           "has_distinct_back": {
             "type": "boolean"
           }
         },
         "required": [
-          "front_url",
-          "back_url",
+          "front_urls",
+          "back_urls",
           "has_distinct_back"
         ]
       },

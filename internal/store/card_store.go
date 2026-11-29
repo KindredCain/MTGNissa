@@ -12,12 +12,14 @@ import (
 
 	"mtgnissa/internal/appdata"
 	"mtgnissa/internal/apperror"
+	"mtgnissa/internal/cardimage"
 	"mtgnissa/internal/model"
 )
 
 // CardStore reads printing identities, card text, and Oracle metadata from Card DB.
 type CardStore struct {
-	db *sqlx.DB
+	db           *sqlx.DB
+	imageBuilder cardimage.Builder
 }
 
 type faceRow struct {
@@ -130,8 +132,8 @@ const printingQuery = `SELECT ` + printingSummaryColumns + `,
 ` + printingFrom
 
 // NewCardStore creates a printing store backed by Card DB.
-func NewCardStore(db *sqlx.DB) *CardStore {
-	return &CardStore{db: db}
+func NewCardStore(db *sqlx.DB, imageBuilder cardimage.Builder) *CardStore {
+	return &CardStore{db: db, imageBuilder: imageBuilder}
 }
 
 func (s *CardStore) printingRefs(ctx context.Context, ids []string) (map[string]appdata.CardPrintRef, error) {
@@ -171,7 +173,7 @@ func (s *CardStore) Summary(ctx context.Context, id string) (model.CardSummary, 
 	if len(rows) == 0 {
 		return model.CardSummary{}, apperror.New(apperror.CodeCardNotFound, "card printing not found or not a main-face entry")
 	}
-	card, _ := summarize(rows)
+	card, _ := summarize(rows, s.imageBuilder)
 	if err := tx.Commit(); err != nil {
 		return model.CardSummary{}, err
 	}
@@ -189,7 +191,7 @@ func (s *CardStore) Summaries(ctx context.Context, ids []string) (map[string]mod
 		return nil, err
 	}
 	defer tx.Rollback()
-	result, err = summariesByPrinting(ctx, tx, ids)
+	result, err = summariesByPrinting(ctx, tx, ids, s.imageBuilder)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +201,7 @@ func (s *CardStore) Summaries(ctx context.Context, ids []string) (map[string]mod
 	return result, nil
 }
 
-func summariesByPrinting(ctx context.Context, tx *sqlx.Tx, ids []string) (map[string]model.CardSummary, error) {
+func summariesByPrinting(ctx context.Context, tx *sqlx.Tx, ids []string, imageBuilder cardimage.Builder) (map[string]model.CardSummary, error) {
 	result := make(map[string]model.CardSummary, len(ids))
 	for start := 0; start < len(ids); start += 500 {
 		query, args, err := sqlx.In(summaryQuery+" WHERE p.uuid IN (?)", ids[start:min(start+500, len(ids))])
@@ -211,7 +213,7 @@ func summariesByPrinting(ctx context.Context, tx *sqlx.Tx, ids []string) (map[st
 			return nil, err
 		}
 		for _, group := range groupFaces(rows) {
-			card, _ := summarize(group)
+			card, _ := summarize(group, imageBuilder)
 			result[card.PrintingUUID] = card
 		}
 	}
@@ -231,7 +233,7 @@ func groupFaces(rows []faceRow) [][]faceRow {
 	return result
 }
 
-func summarize(rows []faceRow) (model.CardSummary, []model.CardFace) {
+func summarize(rows []faceRow, imageBuilder cardimage.Builder) (model.CardSummary, []model.CardFace) {
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].Index != rows[j].Index {
 			return rows[i].Index < rows[j].Index
@@ -248,23 +250,23 @@ func summarize(rows []faceRow) (model.CardSummary, []model.CardFace) {
 		displayName = strings.Join(names, " // ")
 	}
 	faces := make([]model.CardFace, 0, len(rows))
-	images := model.CardImages{FrontURL: picture(r.ImageID, "front")}
+	images := model.CardImages{FrontURLs: imageBuilder.URLs(r.SourceID, r.ImageID, "front")}
 	if distinctBack(r) {
-		images.BackURL = picture(r.ImageID, "back")
+		images.BackURLs = imageBuilder.URLs(r.SourceID, r.ImageID, "back")
 	}
 	for _, row := range rows {
-		image := picture(row.ImageID, "front")
+		image := imageBuilder.URLs(row.SourceID, row.ImageID, "front")
 		if row.Index > 0 {
-			image = nil
+			image = []string{}
 			if distinctBack(row) {
-				image = picture(row.ImageID, "back")
+				image = imageBuilder.URLs(row.SourceID, row.ImageID, "back")
 			}
 		}
 		faces = append(faces, model.CardFace{FaceIndex: row.Index, Name: row.FaceName, DisplayName: row.DisplayName,
 			FlavorName: row.FlavorName,
 			ManaCost:   row.ManaCost, TypeLine: row.TypeLine, DisplayTypeLine: row.DisplayTypeLine,
 			OracleText: row.Text, DisplayOracleText: row.DisplayText, FlavorText: row.Flavor,
-			DisplayFlavorText: row.DisplayFlavor, Power: row.Power, Toughness: row.Toughness, Loyalty: row.Loyalty, ImageURL: image})
+			DisplayFlavorText: row.DisplayFlavor, Power: row.Power, Toughness: row.Toughness, Loyalty: row.Loyalty, ImageURLs: image})
 	}
 	colors := make([]string, 0)
 	for i, code := range []string{"W", "U", "B", "R", "G"} {
@@ -280,15 +282,6 @@ func summarize(rows []faceRow) (model.CardSummary, []model.CardFace) {
 
 func distinctBack(row faceRow) bool {
 	return row.FaceCategory == "double_sided" || row.FaceCategory == "reversible" || row.Layout == "battle"
-}
-
-func picture(id, side string) *string {
-	id = strings.ToLower(id)
-	if !model.ValidUUID(id) {
-		return nil
-	}
-	url := "https://cards.scryfall.io/normal/" + side + "/" + id[:1] + "/" + id[1:2] + "/" + id + ".jpg"
-	return &url
 }
 
 func sortSummaries(items []model.CardSummary) {

@@ -11,6 +11,8 @@ import (
 	"github.com/doug-martin/goqu/v9"
 	"github.com/jmoiron/sqlx"
 
+	"mtgnissa/internal/cardimage"
+	"mtgnissa/internal/config"
 	"mtgnissa/internal/model"
 )
 
@@ -142,11 +144,11 @@ func TestPrintingIdentityIsIndependentOfImageFallback(t *testing.T) {
 		{UUID: "back-print", SourceID: id, ImageID: id, Index: 1, Name: "Front // Back", FaceName: "Back", DisplayName: "背", Layout: "transform", FaceCategory: "double_sided", LanguageCode: "ja"},
 		{UUID: "front-print", SourceID: id, ImageID: id, Index: 0, Name: "Front // Back", FaceName: "Front", DisplayName: "正", Layout: "transform", FaceCategory: "double_sided", LanguageCode: "ja", Colors: 18},
 	}
-	card, faces := summarize(rows)
+	card, faces := summarize(rows, cardimage.Builder{})
 	if card.PrintingUUID != "front-print" || card.Language.Code != "ja" || len(faces) != 2 || faces[0].FaceIndex != 0 || faces[1].FaceIndex != 1 {
 		t.Fatalf("identity or face order changed: %#v %#v", card, faces)
 	}
-	if card.Images.FrontURL == nil || *card.Images.FrontURL != "https://cards.scryfall.io/normal/front/0/1/"+id+".jpg" || card.Images.BackURL == nil || faces[1].ImageURL == nil {
+	if len(card.Images.FrontURLs) == 0 || card.Images.FrontURLs[0] != "https://cards.scryfall.io/normal/front/0/1/"+id+".jpg" || len(card.Images.BackURLs) == 0 || len(faces[1].ImageURLs) == 0 {
 		t.Fatalf("double-faced image resolution failed: %#v", card.Images)
 	}
 	if !reflect.DeepEqual(card.Colors, []string{"U", "G"}) {
@@ -154,8 +156,8 @@ func TestPrintingIdentityIsIndependentOfImageFallback(t *testing.T) {
 	}
 	rows[0].Layout, rows[0].FaceCategory = "split", "single_sided_multi_face"
 	rows[1].Layout, rows[1].FaceCategory = "split", "single_sided_multi_face"
-	card, faces = summarize(rows)
-	if card.Images.BackURL != nil || faces[1].ImageURL != nil {
+	card, faces = summarize(rows, cardimage.Builder{})
+	if len(card.Images.BackURLs) != 0 || len(faces[1].ImageURLs) != 0 {
 		t.Fatal("split card invented an independent back")
 	}
 }
@@ -165,7 +167,7 @@ func TestPrintingFacesRetainTheirOwnFlavorNames(t *testing.T) {
 	_, faces := summarize([]faceRow{
 		{Index: 1, Name: "Front // Back", FaceName: "Back"},
 		{Index: 0, Name: "Front // Back", FaceName: "Front", FlavorName: &flavor},
-	})
+	}, cardimage.Builder{})
 	if len(faces) != 2 || faces[0].FlavorName == nil || *faces[0].FlavorName != flavor {
 		t.Fatalf("main face flavor names were lost: %+v", faces)
 	}
@@ -206,14 +208,14 @@ func TestMissingSecondaryLanguageKeepsCompleteFacesAndMainIdentity(t *testing.T)
 		{UUID: "ja-main", SourceID: sourceID, ImageID: sourceID, Index: 1, Name: "Spell // Land", FaceName: "Land", DisplayName: "Land", Layout: "modal_dfc", FaceCategory: "double_sided", LanguageCode: "ja", TypeLine: &backType, Text: &backText},
 		{UUID: "ja-main", SourceID: sourceID, ImageID: languageImageID, Index: 0, Name: "Spell // Land", FaceName: "Spell", DisplayName: "Spell", Layout: "modal_dfc", FaceCategory: "double_sided", LanguageCode: "ja", TypeLine: &frontType, CMC: 3, Colors: 2},
 	}
-	card, faces := summarize(rows)
+	card, faces := summarize(rows, cardimage.Builder{})
 	if card.PrintingUUID != "ja-main" || card.Language.Code != "ja" || len(faces) != 2 || card.DisplayName != "Spell // Land" || card.CMC != 3 || !reflect.DeepEqual(card.Colors, []string{"U"}) {
 		t.Fatalf("main identity or complete summary lost: card=%+v faces=%+v", card, faces)
 	}
 	if faces[1].FaceIndex != 1 || faces[1].TypeLine == nil || *faces[1].TypeLine != backType || faces[1].OracleText == nil || *faces[1].OracleText != backText {
 		t.Fatalf("base secondary-face attributes were dropped: %+v", faces[1])
 	}
-	if !reflect.DeepEqual(card.Images.FrontURL, picture(languageImageID, "front")) || !reflect.DeepEqual(faces[1].ImageURL, picture(sourceID, "back")) {
+	if !reflect.DeepEqual(card.Images.FrontURLs, (cardimage.Builder{}).URLs("", languageImageID, "front")) || !reflect.DeepEqual(faces[1].ImageURLs, (cardimage.Builder{}).URLs("", sourceID, "back")) {
 		t.Fatalf("language/base image fallback changed: card=%+v back=%+v", card.Images, faces[1])
 	}
 }
@@ -336,17 +338,17 @@ func TestSetSummariesRetainMainIdentityCompleteFacesAndImageFallback(t *testing.
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			printings := append([]setPrintingRow{{UUID: "ja-front", FaceUUID: "front", ImageID: test.mainImage}, {UUID: "orphan-print", FaceUUID: "orphan-back"}}, test.printings...)
-			items := setSummaries(faces, printings, set, language)
+			items := setSummaries(faces, printings, set, language, cardimage.Builder{})
 			if len(items) != 1 {
 				t.Fatalf("main-face entry requirement changed: %+v", items)
 			}
 			card := items[0]
-			if card.PrintingUUID != "ja-front" || card.CMC != 3 || !reflect.DeepEqual(card.Colors, []string{"U"}) || card.DisplayName != "Translated Spell // Translated Land" || card.Set.DisplayName != set.DisplayName || card.Language.Code != "ja" || card.Language.SortOrder != 3 || !reflect.DeepEqual(card.Images.FrontURL, picture(test.imageSource, "front")) || !reflect.DeepEqual(card.Images.BackURL, picture(test.imageSource, "back")) {
+			if card.PrintingUUID != "ja-front" || card.CMC != 3 || !reflect.DeepEqual(card.Colors, []string{"U"}) || card.DisplayName != "Translated Spell // Translated Land" || card.Set.DisplayName != set.DisplayName || card.Language.Code != "ja" || card.Language.SortOrder != 3 || !reflect.DeepEqual(card.Images.FrontURLs, (cardimage.Builder{}).URLs("", test.imageSource, "front")) || !reflect.DeepEqual(card.Images.BackURLs, (cardimage.Builder{}).URLs("", test.imageSource, "back")) {
 				t.Fatalf("summary or image fallback changed: %+v", card)
 			}
 		})
 	}
-	if items := setSummaries(faces, nil, set, language); len(items) != 0 {
+	if items := setSummaries(faces, nil, set, language, cardimage.Builder{}); len(items) != 0 {
 		t.Fatalf("unexpected language entries: %+v", items)
 	}
 }
@@ -422,15 +424,15 @@ func TestSearchHydrationPreservesMatchedOrderRepeatedEntriesAndFaceNames(t *test
 		{MatchedUUID: "front-match", PrintingUUID: "main", Index: 0, DisplayName: "正", OracleID: &oracle, ImageID: imageID, Layout: "transform", FaceCategory: "double_sided"},
 		{MatchedUUID: "back-match", PrintingUUID: "main", Index: 0, DisplayName: "正", OracleID: &oracle, ImageID: imageID, Layout: "transform", FaceCategory: "double_sided"},
 	}
-	cards, err := assembleSearchCards(ids, rows)
-	if err != nil || len(cards) != 2 || cards[0].PrintingUUID != "main" || cards[0].DisplayName != "正 // 背" || !reflect.DeepEqual(cards[0], cards[1]) || !reflect.DeepEqual(cards[0].Images.BackURL, picture(imageID, "back")) || !reflect.DeepEqual(cards[0].Images.FrontURL, picture(imageID, "front")) || next.PrintingUUID == cards[1].PrintingUUID {
+	cards, err := assembleSearchCards(ids, rows, cardimage.Builder{})
+	if err != nil || len(cards) != 2 || cards[0].PrintingUUID != "main" || cards[0].DisplayName != "正 // 背" || !reflect.DeepEqual(cards[0], cards[1]) || !reflect.DeepEqual(cards[0].Images.BackURLs, (cardimage.Builder{}).URLs("", imageID, "back")) || !reflect.DeepEqual(cards[0].Images.FrontURLs, (cardimage.Builder{}).URLs("", imageID, "front")) || next.PrintingUUID == cards[1].PrintingUUID {
 		t.Fatalf("mapped items or cursor changed: cards=%+v next=%+v error=%v", cards, next, err)
 	}
 	candidates, err := assembleDeckSearchCandidates(ids, rows)
 	if err != nil || len(candidates) != 2 || candidates[0].DisplayName != "正 // 背" || candidates[0].OracleID != oracle || candidates[0] != candidates[1] {
 		t.Fatalf("candidate faces were merged across matches: %+v error=%v", candidates, err)
 	}
-	ordered, err := assembleSearchCards([]string{"front-match", "other"}, append(rows, searchFaceRow{MatchedUUID: "other", PrintingUUID: "other-main", Index: -1, DisplayName: "另一张"}))
+	ordered, err := assembleSearchCards([]string{"front-match", "other"}, append(rows, searchFaceRow{MatchedUUID: "other", PrintingUUID: "other-main", Index: -1, DisplayName: "另一张"}), cardimage.Builder{})
 	if err != nil || len(ordered) != 2 || ordered[0].PrintingUUID != "main" || ordered[1].PrintingUUID != "other-main" {
 		t.Fatalf("database row order leaked into page order: %+v error=%v", ordered, err)
 	}
@@ -443,7 +445,7 @@ func TestSearchHydrationHandlesEmptyPagesMissingEntriesAndSharedImages(t *testin
 			t.Fatalf("unexpected continuation: %v %+v", page, next)
 		}
 	}
-	cards, err := assembleSearchCards(nil, nil)
+	cards, err := assembleSearchCards(nil, nil, cardimage.Builder{})
 	if err != nil || cards == nil || len(cards) != 0 {
 		t.Fatalf("empty card page=%v error=%v", cards, err)
 	}
@@ -452,7 +454,7 @@ func TestSearchHydrationHandlesEmptyPagesMissingEntriesAndSharedImages(t *testin
 		t.Fatalf("empty candidate page=%v error=%v", candidates, err)
 	}
 	for _, rows := range [][]searchFaceRow{nil, {{MatchedUUID: "back"}}} {
-		if _, err := assembleSearchCards([]string{"back"}, rows); err == nil {
+		if _, err := assembleSearchCards([]string{"back"}, rows, cardimage.Builder{}); err == nil {
 			t.Fatal("missing main entry was accepted")
 		}
 		if _, err := assembleDeckSearchCandidates([]string{"back"}, rows); err == nil {
@@ -461,13 +463,13 @@ func TestSearchHydrationHandlesEmptyPagesMissingEntriesAndSharedImages(t *testin
 	}
 	imageID := "01234567-1234-1234-1234-123456789abc"
 	rows := []searchFaceRow{{MatchedUUID: "one", PrintingUUID: "main", Index: 0, DisplayName: "Name", ImageID: imageID, Layout: "split", FaceCategory: "single_sided_multi_face"}}
-	cards, err = assembleSearchCards([]string{"one"}, rows)
-	if err != nil || cards[0].Images.FrontURL == nil || cards[0].Images.BackURL != nil {
+	cards, err = assembleSearchCards([]string{"one"}, rows, cardimage.Builder{})
+	if err != nil || len(cards[0].Images.FrontURLs) == 0 || len(cards[0].Images.BackURLs) != 0 {
 		t.Fatalf("shared-image printing invented a back: %+v error=%v", cards, err)
 	}
 	rows[0].ImageID = ""
-	cards, err = assembleSearchCards([]string{"one"}, rows)
-	if err != nil || cards[0].Images.FrontURL != nil || cards[0].Images.BackURL != nil {
+	cards, err = assembleSearchCards([]string{"one"}, rows, cardimage.Builder{})
+	if err != nil || len(cards[0].Images.FrontURLs) != 0 || len(cards[0].Images.BackURLs) != 0 {
 		t.Fatalf("missing image should use the common placeholder: %+v error=%v", cards, err)
 	}
 	if _, err := assembleDeckSearchCandidates([]string{"one"}, rows); err == nil {
@@ -487,7 +489,31 @@ func TestSearchHydrationSQLIsPageBoundedAndReadsOnlyDisplayData(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(searchCardsQuery, "COALESCE(NULLIF(p.scryfall_id,''),main.scryfall_id)") || !strings.Contains(searchCardsQuery, "ly.face_category") || strings.Contains(deckSearchCandidatesQuery, "image_id") || strings.Contains(deckSearchCandidatesQuery, "scryfall_layout") {
+	if !strings.Contains(searchCardsQuery, "main.scryfall_id AS source_id") || !strings.Contains(searchCardsQuery, "COALESCE(NULLIF(p.scryfall_id,''),main.scryfall_id)") || !strings.Contains(searchCardsQuery, "ly.face_category") || strings.Contains(deckSearchCandidatesQuery, "image_id") || strings.Contains(deckSearchCandidatesQuery, "scryfall_layout") {
 		t.Fatal("image requirements leaked across the two search displays")
+	}
+}
+
+func TestMTGCHCandidatesPreservePrintingAndFaceIdentity(t *testing.T) {
+	const sourceID = "3e2c5a8f-c03a-40ab-8390-ff6b5b654717"
+	const imageID = "01234567-1234-1234-1234-123456789abc"
+	settings := config.CardImages{MTGCHEnabled: true}
+	images := cardimage.New(settings)
+	rows := []faceRow{
+		{UUID: "ja-main", SourceID: sourceID, ImageID: imageID, Index: 0, LanguageCode: "ja", Layout: "transform", FaceCategory: "double_sided"},
+		{UUID: "ja-main", SourceID: sourceID, ImageID: imageID, Index: 1, LanguageCode: "ja", Layout: "transform", FaceCategory: "double_sided"},
+	}
+	card, faces := summarize(rows, images)
+	if card.PrintingUUID != "ja-main" || card.Language.Code != "ja" || len(faces) != 2 ||
+		len(card.Images.FrontURLs) != 3 || len(card.Images.BackURLs) != 3 ||
+		!reflect.DeepEqual(faces[1].ImageURLs, card.Images.BackURLs) {
+		t.Fatalf("MTGCH changed printing identity or dropped a face: card=%+v faces=%+v", card, faces)
+	}
+	searchCards, err := assembleSearchCards([]string{"matched"}, []searchFaceRow{{
+		MatchedUUID: "matched", PrintingUUID: "ja-main", SourceID: sourceID, ImageID: imageID,
+		Layout: "transform", FaceCategory: "double_sided",
+	}}, images)
+	if err != nil || len(searchCards) != 1 || searchCards[0].PrintingUUID != card.PrintingUUID || !reflect.DeepEqual(searchCards[0].Images, card.Images) {
+		t.Fatalf("search image candidates differ from printing summary: %+v error=%v", searchCards, err)
 	}
 }

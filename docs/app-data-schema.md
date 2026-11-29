@@ -21,7 +21,7 @@
 
 少数没有 `oracle_id` 的普通卡牌仍可加入收藏或愿望单，但不能加入按逻辑卡牌记录的卡组。收藏汇总时这类记录使用 `printing_uuid` 作为独立分组键，不能把所有 `NULL oracle_id` 合并到一起。
 
-图片 ID `scryfall_id` 不承担个人数据身份。语言印刷行缺少图片 ID 时，仅图片来源可回退关联的 `mtgnissa_card.scryfall_id`，不改写版本 UUID、语言、分组或个人状态。系列以 `mtgnissa_set.code` 定位，不保存 Set UUID。Token 不进入本设计的收藏、愿望单、卡组或卡牌操作日志。
+图片 ID、图片来源及图中文字的语言不决定个人数据身份；卡图回退不改变版本 UUID、印刷语言、分组、个人状态或卡组封面引用。App DB 不保存候选图片地址或来源开关。系列以 `mtgnissa_set.code` 定位，不保存 Set UUID。Token 不进入本设计的收藏、愿望单、卡组或卡牌操作日志。
 
 ### 2.2 不建立跨数据库外键
 

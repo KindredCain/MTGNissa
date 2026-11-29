@@ -26,9 +26,9 @@ type tokenResponse struct {
 }
 
 type tokenImageResponse struct {
-	FrontURL        *string `json:"front_url"`
-	BackURL         *string `json:"back_url"`
-	HasDistinctBack bool    `json:"has_distinct_back"`
+	FrontURLs       []string `json:"front_urls"`
+	BackURLs        []string `json:"back_urls"`
+	HasDistinctBack bool     `json:"has_distinct_back"`
 }
 
 func newTokenListResponse(list model.TokenList) tokenListResponse {
@@ -43,7 +43,7 @@ func newTokenListResponse(list model.TokenList) tokenListResponse {
 	for _, item := range list.Items {
 		response.Items = append(response.Items, tokenResponse{
 			UUID: item.UUID, Name: item.Name, CollectorNumber: item.CollectorNumber, Layout: item.Layout,
-			Images: tokenImageResponse{FrontURL: item.FrontURL, BackURL: item.BackURL, HasDistinctBack: item.BackURL != nil},
+			Images: tokenImageResponse{FrontURLs: append([]string{}, item.FrontURLs...), BackURLs: append([]string{}, item.BackURLs...), HasDistinctBack: len(item.BackURLs) > 0},
 		})
 	}
 	return response

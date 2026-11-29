@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"mtgnissa/internal/apperror"
+	"mtgnissa/internal/cardimage"
+	"mtgnissa/internal/config"
 	"mtgnissa/internal/model"
 	"mtgnissa/internal/store"
 )
@@ -45,7 +47,7 @@ func TestOrganizeGroupsFacesAndPreservesMissingImages(t *testing.T) {
 		{UUID: "missing-a", FaceIndex: -1, CollectorNumber: "2", Layout: "token"},
 		{UUID: "suffix", FaceIndex: -1, CollectorNumber: "2a", Layout: "token"},
 	}
-	got := organize(faces)
+	got := organize(faces, cardimage.Builder{})
 	var ids []string
 	for _, item := range got {
 		ids = append(ids, item.UUID)
@@ -54,26 +56,32 @@ func TestOrganizeGroupsFacesAndPreservesMissingImages(t *testing.T) {
 		t.Fatalf("printing order = %v", ids)
 	}
 	front := got[3]
-	if front.Name != "Beast" || front.FrontURL == nil || *front.FrontURL != "https://cards.scryfall.io/normal/front/0/1/"+id+".jpg" || front.BackURL == nil || *front.BackURL != "https://cards.scryfall.io/normal/back/0/1/"+id+".jpg" {
+	if front.Name != "Beast" || len(front.FrontURLs) == 0 || front.FrontURLs[0] != "https://cards.scryfall.io/normal/front/0/1/"+id+".jpg" || len(front.BackURLs) == 0 || front.BackURLs[0] != "https://cards.scryfall.io/normal/back/0/1/"+id+".jpg" {
 		t.Fatalf("front summary = %#v", front)
 	}
 	for _, item := range got[:3] {
-		if item.FrontURL != nil || item.BackURL != nil {
+		if len(item.FrontURLs) != 0 || len(item.BackURLs) != 0 {
 			t.Fatalf("missing ID produced images: %#v", item)
 		}
+	}
+	withMTGCH := organize(faces, cardimage.New(config.CardImages{MTGCHEnabled: true}))
+	if withMTGCH[3].UUID != front.UUID || len(withMTGCH[3].FrontURLs) != 3 || len(withMTGCH[3].BackURLs) != 3 ||
+		withMTGCH[3].FrontURLs[0] != "https://images.mtgch.com/zhs/normal/front/0/1/"+id+".webp" ||
+		withMTGCH[3].BackURLs[2] != front.BackURLs[0] {
+		t.Fatalf("Token candidates lost their identity or Scryfall fallback: %+v", withMTGCH[3])
 	}
 	// Query row ordering must not affect printing identity or output order.
 	for i, j := 0, len(faces)-1; i < j; i, j = i+1, j-1 {
 		faces[i], faces[j] = faces[j], faces[i]
 	}
-	if !reflect.DeepEqual(got, organize(faces)) {
+	if !reflect.DeepEqual(got, organize(faces, cardimage.Builder{})) {
 		t.Fatal("output depends on database row order")
 	}
 }
 
 func TestListValidatesSeriesBeforeReadingFaces(t *testing.T) {
 	reader := &readerStub{kind: "token"}
-	list, err := readList(context.Background(), reader, "TKLD")
+	list, err := readList(context.Background(), reader, "TKLD", cardimage.Builder{})
 	if err != nil || list.Items == nil || len(list.Items) != 0 || list.Set.Code != "TKLD" {
 		t.Fatalf("empty list = %#v, error = %v", list, err)
 	}
@@ -81,18 +89,18 @@ func TestListValidatesSeriesBeforeReadingFaces(t *testing.T) {
 		t.Fatalf("face queries=%d", reader.facesReads)
 	}
 	reader = &readerStub{kind: "expansion"}
-	_, err = readList(context.Background(), reader, "KLD")
+	_, err = readList(context.Background(), reader, "KLD", cardimage.Builder{})
 	var appErr *apperror.Error
 	if !errors.As(err, &appErr) || appErr.Code != apperror.CodeValidationFailed || !reflect.DeepEqual(appErr.Details, []apperror.Detail{{Field: "set_code", Reason: "must_be_a_token_set"}}) || reader.facesReads != 0 {
 		t.Fatalf("invalid series queried faces: reads=%d error=%v", reader.facesReads, err)
 	}
 	for _, original := range []error{errors.New("database unavailable"), context.Canceled, apperror.New(apperror.CodeSetNotFound, "set not found")} {
 		reader = &readerStub{setErr: original}
-		if _, err := readList(context.Background(), reader, "TKLD"); err != original || reader.facesReads != 0 {
+		if _, err := readList(context.Background(), reader, "TKLD", cardimage.Builder{}); err != original || reader.facesReads != 0 {
 			t.Fatalf("set error=%v face queries=%d", err, reader.facesReads)
 		}
 		reader = &readerStub{kind: "token", facesErr: original}
-		if _, err := readList(context.Background(), reader, "TKLD"); err != original {
+		if _, err := readList(context.Background(), reader, "TKLD", cardimage.Builder{}); err != original {
 			t.Fatalf("face error=%v", err)
 		}
 	}

@@ -44,6 +44,7 @@
 - The initial release uses drag-and-drop for deck section moves. Non-drag alternatives are optional future enhancements, not a development requirement.
 - Do not use whole-page `transform: scale()` or absolute positioning copied from a single design canvas to implement responsive behavior.
 - Preserve the card aspect ratio and a stable loading placeholder. Lazy-load images, and do not create image requests for list items outside the active loading or rendering window.
+- Consume backend card image candidates through `front_urls`, `back_urls`, and face `image_urls` arrays. Try the next URL only after the current one fails; show the common placeholder for an empty or exhausted list. Do not construct, rewrite, or reorder card image URLs or infer printing language or identity from the displayed image. Source switches and provider priority belong to the backend runtime configuration and builder.
 - Keep modal, drawer, and popover business content independent from fixed desktop coordinates so the same content can later render as a phone full-screen view or bottom sheet.
 - Use dynamic viewport units for viewport-bound overlays and reserve `env(safe-area-inset-*)` space where appropriate.
 - Do not adapt wide deck sections, tables, or charts to phones by shrinking text, cards, or interaction targets. A future phone layout must use section switching, vertical cards, or scoped horizontal scrolling.

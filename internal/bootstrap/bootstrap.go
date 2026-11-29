@@ -11,6 +11,7 @@ import (
 
 	"mtgnissa/internal/appdata"
 	"mtgnissa/internal/carddata"
+	"mtgnissa/internal/cardimage"
 	"mtgnissa/internal/cards"
 	"mtgnissa/internal/collection"
 	"mtgnissa/internal/config"
@@ -74,7 +75,8 @@ func BuildWithConfig(ctx context.Context, configPath string) (*Application, erro
 		dbs.Close()
 		return nil, err
 	}
-	cardStore := store.NewCardStore(dbs.Card)
+	imageBuilder := cardimage.New(cfg.CardImages)
+	cardStore := store.NewCardStore(dbs.Card, imageBuilder)
 	if err := initialization.Run(ctx, log,
 		initialization.PrintingRefs(store.NewPrintingRefStore(dbs.App, cardStore), cfg.LogDir, log),
 	); err != nil {
@@ -101,13 +103,13 @@ func BuildWithConfig(ctx context.Context, configPath string) (*Application, erro
 			TimeZone:    cfg.TimeZone,
 		},
 		Sets:          setService,
-		Tokens:        tokens.NewService(store.NewTokenStore(dbs.Card)),
+		Tokens:        tokens.NewService(store.NewTokenStore(dbs.Card), imageBuilder),
 		Cards:         cards.NewService(cardStore, appTransactions, intents),
 		Decks:         decks.NewService(cardStore, appTransactions, intents, cfg.CursorPageSize),
 		Search:        search.NewService(cardStore, cfg.CursorPageSize),
 		OperationLogs: operationlogs.NewService(store.NewOperationLogStore(dbs.App), location),
-		Collection:    collection.NewService(store.NewCollectionStore(dbs.App, dbs.Card), cfg.CursorPageSize),
-		Wishlist:      wishlist.NewService(store.NewWishlistStore(dbs.App, dbs.Card), cfg.CursorPageSize),
+		Collection:    collection.NewService(store.NewCollectionStore(dbs.App, cardStore), cfg.CursorPageSize),
+		Wishlist:      wishlist.NewService(store.NewWishlistStore(dbs.App, cardStore), cfg.CursorPageSize),
 	})
 	return &Application{Router: router, Databases: dbs, CardData: manager, Config: cfg, Logger: log}, nil
 }

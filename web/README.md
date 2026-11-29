@@ -28,6 +28,11 @@ corepack pnpm build
 
 构建产物输出到 `dist/`。Vite 构建不执行类型检查，类型检查使用 `corepack pnpm typecheck`。
 
+## 卡图候选加载
+
+- 复用 `src/cards/CardImage.tsx` 展示卡图；API 的 `front_urls`、`back_urls` 和牌面 `image_urls` 均为有序地址数组，无候选为 `[]`，不使用 `null`。
+- 按后端顺序加载，当前地址失败才尝试下一项，全部失败后显示占位；不拼接、改写或重排地址。保留懒加载和稳定比例，翻面或候选列表变化时从首项尝试。
+
 ## 浏览器访问兼容
 
 支持 localhost HTTP、域名 HTTPS、IP 加端口 HTTP、普通域名 HTTP 及 IP 加端口 HTTPS。HTTPS 证书须受浏览器信任并匹配访问的域名或 IP；证书及监听配置在整包部署阶段处理。

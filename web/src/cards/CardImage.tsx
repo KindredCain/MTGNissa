@@ -26,23 +26,30 @@ export function CardImage({
   back?: boolean;
   className?: string;
 }) {
-  const [failed, setFailed] = useState<string | null>(null);
-  const url =
-    back && images.has_distinct_back ? images.back_url : images.front_url;
+  const urls =
+    back && images.has_distinct_back ? images.back_urls : images.front_urls;
   return (
     <div className={`${styles.image} ${className}`}>
-      {url && url !== failed ? (
-        <img
-          src={url}
-          alt={name}
-          loading="lazy"
-          decoding="async"
-          draggable={false}
-          onError={() => setFailed(url)}
-        />
-      ) : (
-        <CardImagePlaceholder name={name} />
-      )}
+      <ImageCandidates key={JSON.stringify(urls)} urls={urls} name={name} />
     </div>
+  );
+}
+
+function ImageCandidates({ urls, name }: { urls: string[]; name: string }) {
+  const [index, setIndex] = useState(0);
+  const url = urls[index];
+  if (!url) return <CardImagePlaceholder name={name} />;
+  return (
+    <img
+      key={url}
+      src={url}
+      alt={name}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      onError={() =>
+        setIndex((current) => (current === index ? current + 1 : current))
+      }
+    />
   );
 }

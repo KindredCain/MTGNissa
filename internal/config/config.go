@@ -18,6 +18,11 @@ type DB struct {
 	MaxIdleTime, MaxLifetime   time.Duration
 }
 
+// CardImages controls which optional card image sources are enabled.
+type CardImages struct {
+	MTGCHEnabled bool
+}
+
 // Config contains the validated runtime configuration for the application.
 type Config struct {
 	DisplayName    string
@@ -30,6 +35,7 @@ type Config struct {
 	AppDB          DB
 	CardDataDir    string
 	LoadEnabled    bool
+	CardImages     CardImages
 }
 
 type fileConfig struct {
@@ -49,6 +55,9 @@ type fileConfig struct {
 		Dir         string `yaml:"dir"`
 		LoadEnabled *bool  `yaml:"load_enabled"`
 	} `yaml:"card_data"`
+	CardImages struct {
+		MTGCHEnabled bool `yaml:"mtgch_enabled"`
+	} `yaml:"card_images"`
 	Databases struct {
 		Card fileDB `yaml:"card"`
 		App  fileDB `yaml:"app"`
@@ -161,6 +170,7 @@ func applyFile(c *Config, path string) error {
 	if raw.CardData.LoadEnabled != nil {
 		c.LoadEnabled = *raw.CardData.LoadEnabled
 	}
+	c.CardImages.MTGCHEnabled = raw.CardImages.MTGCHEnabled
 	if err := applyFileDB(&c.CardDB, raw.Databases.Card, "databases.card"); err != nil {
 		return err
 	}
@@ -215,6 +225,9 @@ func applyEnvironment(c *Config) error {
 	setString("LOG_DIR", &c.LogDir)
 	setString("CARD_DATA_DIR", &c.CardDataDir)
 	if err := setBool("CARD_DATA_LOAD_ENABLED", &c.LoadEnabled); err != nil {
+		return err
+	}
+	if err := setBool("CARD_IMAGES_MTGCH_ENABLED", &c.CardImages.MTGCHEnabled); err != nil {
 		return err
 	}
 	if err := applyDBEnvironment("CARD_DB", &c.CardDB); err != nil {

@@ -180,7 +180,7 @@ test("ordinary card flip glyph is centered and changes the displayed face", asyn
     page
       .getByRole("link", { name: `查看${data.card.display_name}`, exact: true })
       .locator("img"),
-  ).toHaveAttribute("src", data.card.images.back_url!);
+  ).toHaveAttribute("src", data.card.images.back_urls[0]!);
   await expect(page).toHaveURL("/sets/KLD/cards?language=en");
 });
 
@@ -781,10 +781,10 @@ for (const layout of ["adventure", "split", "flip"]) {
     await mock_api(page);
     const data = detail();
     data.card.layout = layout;
-    data.card.images.back_url = null;
+    data.card.images.back_urls = [];
     data.card.images.has_distinct_back = false;
     data.faces.forEach((face, index) => {
-      face.image_url = data.card.images.front_url;
+      face.image_urls = data.card.images.front_urls;
       face.display_oracle_text = `Rules for face ${index}`;
     });
     data.faces[1]!.display_flavor_text = "Second face flavor";
@@ -1043,7 +1043,7 @@ for (const route of ["/decks/1", "/decks/1/edit"]) {
     await flip.click();
     await expect(target.locator("img")).toHaveAttribute(
       "src",
-      data.card.images.back_url!,
+      data.card.images.back_urls[0]!,
     );
     await expect(
       preview.getByRole("heading", { name: "卡牌背面" }),
@@ -1063,7 +1063,7 @@ for (const route of ["/decks/1", "/decks/1/edit"]) {
     await flip.click();
     await expect(target.locator("img")).toHaveAttribute(
       "src",
-      data.card.images.front_url!,
+      data.card.images.front_urls[0]!,
     );
     await expect(preview).toContainText("Front face rules");
     await page.getByRole("link", { name: "卡组", exact: true }).click();
@@ -1203,7 +1203,7 @@ test("add-card previews read the front face from the new candidate contract", as
   );
   await expect(preview.locator("img")).toHaveAttribute(
     "src",
-    data.card.images.front_url!,
+    data.card.images.front_urls[0]!,
   );
   await expect(preview.getByRole("button")).toHaveCount(0);
 });

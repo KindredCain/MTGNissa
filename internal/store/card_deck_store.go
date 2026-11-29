@@ -7,6 +7,7 @@ import (
 
 	"github.com/jmoiron/sqlx"
 
+	"mtgnissa/internal/cardimage"
 	"mtgnissa/internal/model"
 )
 
@@ -71,15 +72,15 @@ func (s *CardTx) DeckFallbackPrintings(ctx context.Context, oracles []string) ([
 
 // DeckCards reads the requested printings in the active Card DB snapshot.
 func (s *CardTx) DeckCards(ctx context.Context, ids []string) (map[string]model.DeckCardData, error) {
-	return deckCardsByPrinting(ctx, s.tx, ids)
+	return deckCardsByPrinting(ctx, s.tx, ids, s.imageBuilder)
 }
 
 // DeckCoverSummaries reads selected cover summaries in the active Card DB snapshot.
 func (s *CardTx) DeckCoverSummaries(ctx context.Context, ids []string) (map[string]model.CardSummary, error) {
-	return summariesByPrinting(ctx, s.tx, ids)
+	return summariesByPrinting(ctx, s.tx, ids, s.imageBuilder)
 }
 
-func deckCardsByPrinting(ctx context.Context, tx *sqlx.Tx, ids []string) (map[string]model.DeckCardData, error) {
+func deckCardsByPrinting(ctx context.Context, tx *sqlx.Tx, ids []string, imageBuilder cardimage.Builder) (map[string]model.DeckCardData, error) {
 	result := make(map[string]model.DeckCardData)
 	for start := 0; start < len(ids); start += 500 {
 		query, args, err := sqlx.In(strings.Replace(printingQuery, "SELECT ", "SELECT c.produced_mana,main.commander_leader,", 1)+" WHERE p.uuid IN (?)", ids[start:min(start+500, len(ids))])
@@ -106,7 +107,7 @@ func deckCardsByPrinting(ctx context.Context, tx *sqlx.Tx, ids []string) (map[st
 			for _, row := range group {
 				faces = append(faces, row.faceRow)
 			}
-			card, texts := summarize(faces)
+			card, texts := summarize(faces, imageBuilder)
 			produced := []string{}
 			if group[0].ProducedMana != nil && *group[0].ProducedMana != "" {
 				produced = strings.Split(*group[0].ProducedMana, ",")

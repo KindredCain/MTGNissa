@@ -8,6 +8,7 @@
 - Place types by responsibility, not merely because they cross a layer boundary. Store-specific query parameters and pagination positions may stay in `store` and be used by Services. Keep implementation-only scan rows, grouping keys, and cursor encoding structures in their owning implementation; do not move types into `model` solely for uniformity.
 - Follow existing module patterns. Give shared abstractions a clear responsibility and actual reuse need; do not add layers or split packages speculatively.
 - Reuse existing capabilities before adding dependencies. Add a third-party dependency only for a clear benefit, and avoid frameworks or tools with overlapping responsibilities.
+- Generate card image candidates in `internal/cardimage`, with its configured Builder injected from startup. Keep configuration limited to switches and source order in the builder; append provider results in order and Scryfall last. Preserve printing identity and use existing IDs without additional queries or image requests.
 
 ## Dependencies and resources
 

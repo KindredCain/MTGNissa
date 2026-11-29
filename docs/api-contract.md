@@ -118,15 +118,23 @@ rarity: common | uncommon | rare | mythic | special | bonus
 
 ### 2.5 公共 DTO
 
-`CardImageDTO`：
+`CardImageDTO`（以下为关闭可选图片来源时的示例）：
 
 ```json
 {
-  "front_url": "https://cards.scryfall.io/normal/front/...jpg",
-  "back_url": null,
+  "front_urls": ["https://cards.scryfall.io/normal/front/...jpg"],
+  "back_urls": [],
   "has_distinct_back": false
 }
 ```
+
+`front_urls`、`back_urls` 和牌面字段 `image_urls` 均为按尝试顺序排列的 URL 数组，属性必须出现；没有候选地址时为 `[]`，不使用 `null`。`has_distinct_back` 按背面候选列表是否非空确定，共用正面图的副牌面不生成独立图片或翻面能力。
+
+- 所有卡图候选由后端统一生成。配置 `card_images.mtgch_enabled` 默认为 `false`，只控制 MTGCH 是否启用；候选优先级固定，不取决于 YAML 字段的排列。
+- 开启 MTGCH 后，先添加中文图，再添加基础图。中文图使用当前印刷关联的基础 `source_id`，不受所选印刷语言限制；缺少有效基础 ID 时跳过中文图。MTGCH 基础图也使用基础 ID，缺失时使用已有的 `image_id`。
+- Scryfall 无需配置，始终在所有可选来源之后追加，优先使用当前语言的 `image_id`，缺失或无效时使用有效基础 ID。没有任何有效图片 ID 时返回空数组。所有来源均构建 `normal` 完整卡面地址；MTGCH 使用 WebP，Scryfall 使用 JPG。
+- 前端直接按数组顺序加载当前牌面的第一个地址，失败后尝试下一个，全部失败才显示统一缺图占位；不重排、不拼接或改写地址，不同时请求所有候选。图片由浏览器直接访问来源，Go 服务不探测、下载或转发图片。
+- 图片来源和图片中文字的语言不改变 `printing_uuid`、印刷语言、系列、收藏编号、详情目标或个人状态；只尝试当前版本关联 ID 的图片，不按同名卡或 Oracle 身份寻找其他版本。
 
 `SetRefDTO`：
 
@@ -162,8 +170,8 @@ rarity: common | uncommon | rare | mythic | special | bonus
   "rarity": "mythic",
   "layout": "normal",
   "images": {
-    "front_url": "https://cards.scryfall.io/normal/front/...jpg",
-    "back_url": null,
+    "front_urls": ["https://cards.scryfall.io/normal/front/...jpg"],
+    "back_urls": [],
     "has_distinct_back": false
   }
 }
@@ -173,7 +181,7 @@ rarity: common | uncommon | rare | mythic | special | bonus
 
 普通列表、详情、收藏和愿望单摘要、卡组展示及编辑上下文均从主卡面语言入口展开完整基础卡面；副卡面缺少该语言的印刷行时仍保留该卡面，使用对应基础属性、既有中文翻译回退和基础图片回退。只有副卡面语言行而没有主卡面入口的版本不返回独立列表项，也不以副卡面 UUID 替代入口。普通列表的名称筛选仍匹配当前语言任一卡面的实际 `printed_name`，命中后返回主卡面入口。
 
-`scryfall_id` 是可空的外部图片来源标识，不作为普通卡牌请求参数或业务键。后端通过语言印刷行的 `card_uuid` 读取基础卡面；图片优先使用语言印刷行的 `scryfall_id`，缺失时仅图片来源回退到 `mtgnissa_card.scryfall_id`，并返回已经解析完成的 `CardImageDTO`。该回退不改写 `printing_uuid`、语言、收藏、愿望单、跳转目标或日志身份。前端只消费图片 URL，不自行拼接地址。Token 另用 `TokenSummaryDTO`，不复用普通卡牌业务入口。
+`scryfall_id` 是可空的外部图片来源标识，不作为普通卡牌请求参数或业务键。后端通过语言印刷行的 `card_uuid` 读取基础卡面；内部 `source_id` 为当前版本的基础 `mtgnissa_card.scryfall_id`，`image_id` 优先取当前语言印刷行的 `scryfall_id`，缺失时回退基础 ID。二者仅供公共构建器生成候选地址，不新增同名 API 属性。响应按上述来源优先级返回 `CardImageDTO`，不改写 `printing_uuid`、语言、收藏、愿望单、跳转目标或日志身份。Token 另用 `TokenSummaryDTO`，不复用普通卡牌业务入口，但共用卡图构建器。
 
 `oracle_id` 是逻辑卡牌标识，数据源缺失时为 `null`。请求按业务对象固定使用一种身份：具体版本使用 `printing_uuid`，卡组牌张、编辑上下文及封面使用 `oracle_id`；响应可同时提供两种身份。后端负责身份及业务校验和展示版本选择。无 Oracle 身份的卡可收藏或加入愿望单，但不能加入卡组。`deck_card` 的数据库身份为 `(deck_id, section_type, oracle_id)`，API 不定义 `deck_card_id`。Set 业务标识为 `mtgnissa_set.code`；查询参数称 `set_code`，`SetRefDTO` 及 Set 列表项中直接用 `code` 表示，不再提供独立 Set UUID。
 
@@ -185,8 +193,8 @@ rarity: common | uncommon | rare | mythic | special | bonus
 | --- | --- | --- | --- | --- |
 | `LanguageDTO` | `code` | string | 否 | 语言代码；前端按当前界面语言映射展示名称 |
 |  | `sort_order` | integer | 否 | 字典顺序 |
-| `CardImageDTO` | `front_url` | string | 是 | 数据源没有卡图时为 `null`，客户端使用统一占位图 |
-|  | `back_url` | string | 是 | 没有独立背面时为 `null` |
+| `CardImageDTO` | `front_urls` | string[] | 否 | 正面候选地址，按顺序加载；无有效图片 ID 时为 `[]` |
+|  | `back_urls` | string[] | 否 | 背面候选地址；没有独立背面或无有效图片 ID 时为 `[]` |
 |  | `has_distinct_back` | boolean | 否 | 是否显示翻面控件 |
 | `SetRefDTO` | `code` | string | 否 | `mtgnissa_set.code`，也是唯一系列业务标识 |
 |  | `name` | string | 否 | 英文名称 |
@@ -402,7 +410,7 @@ rarity: common | uncommon | rare | mythic | special | bonus
     "colors": ["G"],
     "rarity": "mythic",
     "layout": "normal",
-    "images": {"front_url": "https://...", "back_url": null, "has_distinct_back": false}
+    "images": {"front_urls": ["https://..."], "back_urls": [], "has_distinct_back": false}
   },
   "faces": [
     {
@@ -420,7 +428,7 @@ rarity: common | uncommon | rare | mythic | special | bonus
       "power": null,
       "toughness": null,
       "loyalty": "5",
-      "image_url": "https://..."
+      "image_urls": ["https://..."]
     }
   ],
   "collection": {"normal_quantity": 0, "foil_quantity": 1},
@@ -480,7 +488,7 @@ rarity: common | uncommon | rare | mythic | special | bonus
 | `flavor_text`、`display_flavor_text` | string | 是 | 没有背景叙述时为 `null` |
 | `flavor_name` | string | 是 | 当前牌面 `mtgnissa_card.flavor_name` 原值，不查翻译；没有风味名时为 `null` |
 | `power`、`toughness`、`loyalty` | string | 是 | 不适用或缺失时为 `null`，保留原始符号文本 |
-| `image_url` | string | 是 | 当前牌面没有独立图片时为 `null` |
+| `image_urls` | string[] | 否 | 当前牌面的候选地址；没有独立图片时为 `[]`，依次失败后显示占位 |
 
 详情按路径 `printing_uuid` 读取语言印刷行，通过 `card_uuid` 关联基础卡面、翻译及 Oracle 数据；路径只接受后端返回的版本入口 UUID，不能用基础卡面 UUID 或图片 ID 替代。对该行所属印刷按基础卡面关系组织同语言的全部牌面，顶层 `card.printing_uuid` 为主牌面版本入口；`faces` 至少一项且按 `face_index` 排序。多牌面共用同一份收藏与愿望单。`collection` 表示该具体版本的普通、闪卡数量；`logical_collection` 表示同一 `oracle_id` 下全部版本合计，没有 `oracle_id` 时只汇总当前 `printing_uuid`。数量均非负；`wishlist.included` 为 boolean。`rulings`、`oracle_tags`、`languages`、`other_versions` 和 `deck_usage.decks` 无结果时为 `[]`；没有 Oracle 身份时相关 Oracle 标签、释疑及卡组使用为空，不把多个空 Oracle 对象关联在一起。
 
@@ -516,7 +524,7 @@ rarity: common | uncommon | rare | mythic | special | bonus
       "name": "Beast",
       "collector_number": "1",
       "layout": "token",
-      "images": {"front_url": "https://cards.scryfall.io/normal/front/...jpg", "back_url": null, "has_distinct_back": false}
+      "images": {"front_urls": ["https://cards.scryfall.io/normal/front/...jpg"], "back_urls": [], "has_distinct_back": false}
     }
   ],
   "total": 1
@@ -527,7 +535,7 @@ rarity: common | uncommon | rare | mythic | special | bonus
 
 直接读取 `mtgnissa_token.set_code` 范围内全部卡面。同一印刷共享非空 `scryfall_id` 的多牌面按 `face_index` 组织为一个列表项，`token_uuid` 取主牌面 `mtgnissa_token.uuid`；不按 `oracle_id` 合并不同印刷。空公开 ID 且无法可靠配对的记录按各自 `uuid` 保留并返回缺图占位信息。按主牌面收藏编号自然升序、主牌面 `uuid ASC` 固定返回。`total` 是组织后的印刷项数量，不是 Set 索引的导入卡面数；双面 Token 只占一个卡位，按 `images` 能力原位翻面，不提供普通卡牌详情跳转。
 
-一次返回完整轻量结果，前端按本地批次显示图片，不请求后端翻页。图片缺失时 `front_url = null`；Token 不进入语言印刷表，也不套用普通卡牌的图片回退链路。
+一次返回完整轻量结果，前端按本地批次显示图片，不请求后端翻页。没有有效图片 ID 时 `front_urls = []`、`back_urls = []`；已有 ID 的图片全部加载失败时也显示统一占位。Token 不进入语言印刷表，以自身 `scryfall_id` 同时作为基础和当前图片 ID，共用 2.5 的可选来源开关、候选顺序与 Scryfall 兜底规则。
 
 ## 6. 全局搜索
 
@@ -817,9 +825,9 @@ counted_total
             "colors": ["G"],
             "rarity": "mythic",
             "layout": "normal",
-            "images": {"front_url":"https://...","back_url":null,"has_distinct_back":false}
+            "images": {"front_urls":["https://..."],"back_urls":[],"has_distinct_back":false}
           },
-          "faces": [{"face_index": -1, "name": "Nissa, Vital Force", "display_name": "生机妮莎", "mana_cost": "{3}{G}{G}", "type_line": "Legendary Planeswalker — Nissa", "display_type_line": "传奇鹏洛客～妮莎", "oracle_text": "...", "display_oracle_text": "...", "flavor_name": null, "flavor_text": null, "display_flavor_text": null, "power": null, "toughness": null, "loyalty": "5", "image_url": "https://..."}],
+          "faces": [{"face_index": -1, "name": "Nissa, Vital Force", "display_name": "生机妮莎", "mana_cost": "{3}{G}{G}", "type_line": "Legendary Planeswalker — Nissa", "display_type_line": "传奇鹏洛客～妮莎", "oracle_text": "...", "display_oracle_text": "...", "flavor_name": null, "flavor_text": null, "display_flavor_text": null, "power": null, "toughness": null, "loyalty": "5", "image_urls": ["https://..."]}],
           "owned_quantity": 0,
           "other_decks_quantity": 1,
           "other_decks_count": 1,
@@ -1030,7 +1038,7 @@ counted_total
 
 ### 8.8.1 `GET /api/v1/decks/cards/{printing_uuid}/preview`
 
-按主牌面语言印刷 UUID 读取卡图及说明，返回 `images: CardImageDTO` 和 `faces: CardPreviewFaceDTO[]`。牌面内容及顺序同 5.3.1；图片沿用语言印刷缺图回退规则。可选布尔查询参数 `base_image` 默认为 `false`，空关键字增牌候选传 `true` 以保留基础印刷卡图。无效或不存在的印刷入口返回 `404 card_not_found`。此接口不依赖具体卡组，不读取个人状态、其他版本、标签或释疑。
+按主牌面语言印刷 UUID 读取卡图及说明，返回 `images: CardImageDTO` 和 `faces: CardPreviewFaceDTO[]`。牌面内容及顺序同 5.3.1；图片使用 2.5 的公共候选构建规则。可选布尔查询参数 `base_image` 默认为 `false`，空关键字增牌候选传 `true`，将当前图片 ID 设为基础 ID，使 Scryfall 兜底也使用基础印刷卡图；它不改变可选来源优先级或版本身份。无效或不存在的印刷入口返回 `404 card_not_found`。此接口不依赖具体卡组，不读取个人状态、其他版本、标签或释疑。
 
 ### 8.9 `POST /api/v1/decks/{deck_id}/card_contexts`
 
@@ -1066,10 +1074,10 @@ counted_total
         "colors": [],
         "rarity": "uncommon",
         "layout": "normal",
-        "images": {"front_url": "https://cards.scryfall.io/normal/front/...jpg", "back_url": null, "has_distinct_back": false}
+        "images": {"front_urls": ["https://cards.scryfall.io/normal/front/...jpg"], "back_urls": [], "has_distinct_back": false}
       },
       "type_group": "artifact",
-      "faces": [{"face_index": -1, "name": "Sol Ring", "display_name": "阳光戒", "mana_cost": "{1}", "type_line": "Artifact", "display_type_line": "神器", "oracle_text": "...", "display_oracle_text": "...", "flavor_name": null, "flavor_text": null, "display_flavor_text": null, "power": null, "toughness": null, "loyalty": null, "image_url": "https://cards.scryfall.io/normal/front/...jpg"}],
+      "faces": [{"face_index": -1, "name": "Sol Ring", "display_name": "阳光戒", "mana_cost": "{1}", "type_line": "Artifact", "display_type_line": "神器", "oracle_text": "...", "display_oracle_text": "...", "flavor_name": null, "flavor_text": null, "display_flavor_text": null, "power": null, "toughness": null, "loyalty": null, "image_urls": ["https://cards.scryfall.io/normal/front/...jpg"]}],
       "owned_quantity": 1,
       "other_decks_quantity": 2,
       "other_decks_count": 2,

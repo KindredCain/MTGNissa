@@ -20,10 +20,10 @@ type Language struct {
 	SortOrder int
 }
 
-// CardImages contains resolved picture sources without changing printing identity.
+// CardImages contains ordered picture candidates without changing printing identity.
 type CardImages struct {
-	FrontURL *string
-	BackURL  *string
+	FrontURLs []string
+	BackURLs  []string
 }
 
 // CardSummary describes one language printing using its canonical main-face UUID.
@@ -60,7 +60,7 @@ type CardFace struct {
 	Power             *string
 	Toughness         *string
 	Loyalty           *string
-	ImageURL          *string
+	ImageURLs         []string
 }
 
 // CardPreviewFace contains the original and translated text used by a card tooltip.

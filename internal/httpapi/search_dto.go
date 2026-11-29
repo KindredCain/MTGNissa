@@ -21,7 +21,7 @@ func newSearchPage(page model.SearchPage) searchPageResponse {
 	for _, card := range page.Items {
 		result.Items = append(result.Items, searchCardResponse{
 			PrintingUUID: card.PrintingUUID, DisplayName: card.DisplayName,
-			Images: cardImagesResponse{FrontURL: card.Images.FrontURL, BackURL: card.Images.BackURL, HasDistinctBack: card.Images.BackURL != nil},
+			Images: newCardImages(card.Images),
 		})
 	}
 	return result

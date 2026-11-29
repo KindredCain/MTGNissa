@@ -38,7 +38,7 @@ func TestParseTokenSetCode(t *testing.T) {
 	}
 }
 
-func TestTokenDTOHasEmptyItemsAndNullableImages(t *testing.T) {
+func TestTokenDTOHasEmptyItemsAndImageArrays(t *testing.T) {
 	response := newTokenListResponse(model.TokenList{Set: model.TokenSet{Code: "TKLD"}})
 	if response.Items == nil || response.Total != 0 || response.Set.ReleasedAt != nil {
 		t.Fatalf("empty response = %#v", response)
@@ -48,7 +48,7 @@ func TestTokenDTOHasEmptyItemsAndNullableImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(encoded), `"front_url":null,"back_url":null,"has_distinct_back":false`) || strings.Contains(string(encoded), "printing_uuid") {
+	if !strings.Contains(string(encoded), `"front_urls":[],"back_urls":[],"has_distinct_back":false`) || strings.Contains(string(encoded), "printing_uuid") {
 		t.Fatalf("incorrect Token image or identity fields: %s", encoded)
 	}
 }

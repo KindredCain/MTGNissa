@@ -518,8 +518,8 @@ function CandidatePreviewBubble({
         className={styles.deckImage}
         images={
           query.data?.images ?? {
-            front_url: null,
-            back_url: null,
+            front_urls: [],
+            back_urls: [],
             has_distinct_back: false,
           }
         }

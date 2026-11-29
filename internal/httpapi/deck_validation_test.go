@@ -147,8 +147,8 @@ func TestDeckResponsesKeepEveryFaceWithoutFirstFaceSummaries(t *testing.T) {
 	flavorName := "Alternate Front"
 	frontImage, backImage := "https://example.com/front.jpg", "https://example.com/back.jpg"
 	faces := []model.CardFace{
-		{FaceIndex: 0, Name: "Front", FlavorName: &flavorName, OracleText: &frontText, ImageURL: &frontImage},
-		{FaceIndex: 1, Name: "Back", OracleText: &backText, ImageURL: &backImage},
+		{FaceIndex: 0, Name: "Front", FlavorName: &flavorName, OracleText: &frontText, ImageURLs: []string{frontImage}},
+		{FaceIndex: 1, Name: "Back", OracleText: &backText, ImageURLs: []string{backImage}},
 	}
 	oracle := "00000000-0000-4000-8000-000000000001"
 	context := model.DeckEditCardContext{Card: model.CardSummary{OracleID: &oracle}, Faces: faces}
@@ -167,7 +167,7 @@ func TestDeckResponsesKeepEveryFaceWithoutFirstFaceSummaries(t *testing.T) {
 		}
 		if err := json.Unmarshal(raw, &decoded); err != nil || len(decoded.Faces) != 2 ||
 			decoded.Faces[1].Name != "Back" || decoded.Faces[1].OracleText == nil || *decoded.Faces[1].OracleText != backText ||
-			decoded.Faces[1].ImageURL == nil || *decoded.Faces[1].ImageURL != backImage {
+			len(decoded.Faces[1].ImageURLs) == 0 || decoded.Faces[1].ImageURLs[0] != backImage {
 			t.Fatalf("incomplete face response: %s error=%v", raw, err)
 		}
 		if !reflect.DeepEqual(decoded.Faces, newCardDetail(model.CardDetail{Faces: faces}).Faces) {

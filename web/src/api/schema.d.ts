@@ -504,8 +504,10 @@ export interface components {
       sort_order: number;
     };
     CardImagesResponse: {
-      front_url: string | null;
-      back_url: string | null;
+      /** @description Ordered image candidates; try each URL after a load failure. An empty array means no image is available. */
+      front_urls: string[];
+      /** @description Ordered image candidates; try each URL after a load failure. An empty array means no image is available. */
+      back_urls: string[];
       has_distinct_back: boolean;
     };
     CardSummaryResponse: {
@@ -548,7 +550,8 @@ export interface components {
       power: string | null;
       toughness: string | null;
       loyalty: string | null;
-      image_url: string | null;
+      /** @description Ordered image candidates; try each URL after a load failure. An empty array means no image is available. */
+      image_urls: string[];
     };
     QuantityResponse: {
       normal_quantity: number;
@@ -1025,8 +1028,10 @@ export interface components {
       images: components["schemas"]["TokenImageResponse"];
     };
     TokenImageResponse: {
-      front_url: string | null;
-      back_url: string | null;
+      /** @description Ordered image candidates; try each URL after a load failure. An empty array means no image is available. */
+      front_urls: string[];
+      /** @description Ordered image candidates; try each URL after a load failure. An empty array means no image is available. */
+      back_urls: string[];
       has_distinct_back: boolean;
     };
     WishlistItemResponse: {

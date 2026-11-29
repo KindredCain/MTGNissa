@@ -26,8 +26,8 @@ export function card(
     rarity: "rare",
     layout: "normal",
     images: {
-      front_url: `https://cards.example.invalid/${index}.jpg`,
-      back_url: null,
+      front_urls: [`https://cards.example.invalid/${index}.jpg`],
+      back_urls: [],
       has_distinct_back: false,
     },
     ...overrides,
@@ -57,7 +57,7 @@ export function card_face(
     power: "2",
     toughness: "2",
     loyalty: null,
-    image_url: c.images.front_url,
+    image_urls: c.images.front_urls,
     ...overrides,
   };
 }
@@ -113,8 +113,8 @@ export function deck(): DTO<"DeckDetailResponse"> {
 export function detail(): DTO<"CardDetailResponse"> {
   const c = card(1, {
     images: {
-      front_url: "https://cards.example.invalid/1.jpg",
-      back_url: "https://cards.example.invalid/back.jpg",
+      front_urls: ["https://cards.example.invalid/1.jpg"],
+      back_urls: ["https://cards.example.invalid/back.jpg"],
       has_distinct_back: true,
     },
   });
@@ -135,7 +135,7 @@ export function detail(): DTO<"CardDetailResponse"> {
       power: "2",
       toughness: "2",
       loyalty: null,
-      image_url: index ? c.images.back_url : c.images.front_url,
+      image_urls: index ? c.images.back_urls : c.images.front_urls,
     })),
     collection: { normal_quantity: 2, foil_quantity: 0 },
     logical_collection: {

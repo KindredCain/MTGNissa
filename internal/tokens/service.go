@@ -2,12 +2,12 @@ package tokens
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"sort"
 	"strings"
 
 	"mtgnissa/internal/apperror"
+	"mtgnissa/internal/cardimage"
 	"mtgnissa/internal/model"
 	"mtgnissa/internal/store"
 )
@@ -23,12 +23,13 @@ type tokenReader interface {
 
 // Service organizes Token faces into naturally ordered printing summaries.
 type Service struct {
-	store tokenStore
+	store        tokenStore
+	imageBuilder cardimage.Builder
 }
 
 // NewService creates a Token list service backed by the Card DB store.
-func NewService(store *store.TokenStore) *Service {
-	return &Service{store: store}
+func NewService(store *store.TokenStore, imageBuilder cardimage.Builder) *Service {
+	return &Service{store: store, imageBuilder: imageBuilder}
 }
 
 // List returns all printings in the requested Token Set without pagination.
@@ -36,7 +37,7 @@ func (s *Service) List(ctx context.Context, code string) (model.TokenList, error
 	var list model.TokenList
 	err := s.store.WithCardRead(ctx, func(tx *store.CardTx) error {
 		var err error
-		list, err = readList(ctx, tx, code)
+		list, err = readList(ctx, tx, code, s.imageBuilder)
 		return err
 	})
 	if err != nil {
@@ -49,7 +50,7 @@ func (s *Service) List(ctx context.Context, code string) (model.TokenList, error
 	return list, nil
 }
 
-func readList(ctx context.Context, reader tokenReader, code string) (model.TokenList, error) {
+func readList(ctx context.Context, reader tokenReader, code string, imageBuilder cardimage.Builder) (model.TokenList, error) {
 	set, err := reader.TokenSet(ctx, code)
 	if err != nil {
 		return model.TokenList{}, err
@@ -61,10 +62,10 @@ func readList(ctx context.Context, reader tokenReader, code string) (model.Token
 	if err != nil {
 		return model.TokenList{}, err
 	}
-	return model.TokenList{Set: set, Items: organize(faces)}, nil
+	return model.TokenList{Set: set, Items: organize(faces, imageBuilder)}, nil
 }
 
-func organize(faces []model.TokenFace) []model.Token {
+func organize(faces []model.TokenFace, imageBuilder cardimage.Builder) []model.Token {
 	groups := make(map[string][]model.TokenFace)
 	for _, face := range faces {
 		key := "uuid:" + face.UUID
@@ -83,10 +84,14 @@ func organize(faces []model.TokenFace) []model.Token {
 		})
 		front := group[0]
 		item := model.Token{UUID: front.UUID, Name: front.Name, CollectorNumber: front.CollectorNumber, Layout: front.Layout}
-		item.FrontURL = imageURL(front.ScryfallID, "front")
+		var imageID string
+		if front.ScryfallID != nil {
+			imageID = *front.ScryfallID
+		}
+		item.FrontURLs = imageBuilder.URLs(imageID, imageID, "front")
 		// The public image source exposes a separate back for double-faced Tokens.
 		if front.Layout == "double_faced_token" || len(group) > 1 && group[len(group)-1].FaceIndex > front.FaceIndex {
-			item.BackURL = imageURL(front.ScryfallID, "back")
+			item.BackURLs = imageBuilder.URLs(imageID, imageID, "back")
 		}
 		items = append(items, item)
 	}
@@ -97,19 +102,4 @@ func organize(faces []model.TokenFace) []model.Token {
 		return items[i].UUID < items[j].UUID
 	})
 	return items
-}
-
-func imageURL(id *string, side string) *string {
-	if id == nil {
-		return nil
-	}
-	value := strings.ToLower(strings.TrimSpace(*id))
-	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
-		return nil
-	}
-	if _, err := hex.DecodeString(strings.ReplaceAll(value, "-", "")); err != nil {
-		return nil
-	}
-	url := "https://cards.scryfall.io/normal/" + side + "/" + value[:1] + "/" + value[1:2] + "/" + value + ".jpg"
-	return &url
 }

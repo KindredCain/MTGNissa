@@ -21,9 +21,9 @@ type WishlistTx struct {
 	tx *sqlx.Tx
 }
 
-// NewWishlistStore creates a wishlist reader with separate App DB and Card DB access.
-func NewWishlistStore(app, card *sqlx.DB) *WishlistStore {
-	return &WishlistStore{app: app, cards: NewCardStore(card)}
+// NewWishlistStore creates a wishlist reader with the configured Card DB reader.
+func NewWishlistStore(app *sqlx.DB, cards *CardStore) *WishlistStore {
+	return &WishlistStore{app: app, cards: cards}
 }
 
 // Options resolves only current wishlist series and language codes through Card DB.

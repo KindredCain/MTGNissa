@@ -1,4 +1,4 @@
-# Copy outside the image and mount read-only in Docker.
+# Copy to the host data directory as conf/mtgnissa.yaml before starting Docker.
 app:
   display_name: ""
   timezone: Asia/Shanghai
@@ -14,6 +14,9 @@ log:
 card_data:
   dir: /data/card-data
   load_enabled: false
+
+card_images:
+  mtgch_enabled: false
 
 databases:
   card:

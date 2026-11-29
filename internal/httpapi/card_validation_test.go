@@ -136,9 +136,20 @@ func TestCardPreviewDTOContainsOnlyFaceText(t *testing.T) {
 		t.Fatal("empty preview faces must be an array")
 	}
 	image := "https://example.com/front.jpg"
-	preview := newCardImagePreview(model.CardImagePreview{Images: model.CardImages{FrontURL: &image}, Faces: faces})
-	if preview.Images.FrontURL == nil || *preview.Images.FrontURL != image || preview.Images.BackURL != nil || preview.Images.HasDistinctBack || !reflect.DeepEqual(preview.Faces, newCardPreview(faces).Faces) {
+	preview := newCardImagePreview(model.CardImagePreview{Images: model.CardImages{FrontURLs: []string{image, "https://example.com/fallback.jpg"}}, Faces: faces})
+	if !reflect.DeepEqual(preview.Images.FrontURLs, []string{image, "https://example.com/fallback.jpg"}) || len(preview.Images.BackURLs) != 0 || preview.Images.HasDistinctBack || !reflect.DeepEqual(preview.Faces, newCardPreview(faces).Faces) {
 		t.Fatalf("image preview changed image or face text: %+v", preview)
+	}
+}
+
+func TestCardImageResponsesUseEmptyArraysForMissingCandidates(t *testing.T) {
+	raw, err := json.Marshal(newCardImages(model.CardImages{}))
+	if err != nil || string(raw) != `{"front_urls":[],"back_urls":[],"has_distinct_back":false}` {
+		t.Fatalf("missing images must be empty arrays: %s error=%v", raw, err)
+	}
+	faces := newCardFaces([]model.CardFace{{}})
+	if faces[0].ImageURLs == nil || len(faces[0].ImageURLs) != 0 {
+		t.Fatalf("missing face image must be an empty array: %+v", faces[0])
 	}
 }
 

@@ -41,9 +41,9 @@ type personalStateRow struct {
 	Included      bool   `db:"included"`
 }
 
-// NewCollectionStore creates a collection reader using separate application and card databases.
-func NewCollectionStore(app, card *sqlx.DB) *CollectionStore {
-	return &CollectionStore{app: app, faces: NewCardStore(card)}
+// NewCollectionStore creates a collection reader with the configured Card DB reader.
+func NewCollectionStore(app *sqlx.DB, cards *CardStore) *CollectionStore {
+	return &CollectionStore{app: app, faces: cards}
 }
 
 // Options resolves only the owned series and language codes through Card DB.

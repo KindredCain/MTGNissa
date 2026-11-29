@@ -12,6 +12,7 @@ import (
 	"github.com/doug-martin/goqu/v9/exp"
 	"github.com/jmoiron/sqlx"
 
+	"mtgnissa/internal/cardimage"
 	"mtgnissa/internal/model"
 )
 
@@ -26,12 +27,13 @@ type searchFaceRow struct {
 	Index        int     `db:"face_index"`
 	DisplayName  string  `db:"display_name"`
 	OracleID     *string `db:"oracle_id"`
+	SourceID     string  `db:"source_id"`
 	ImageID      string  `db:"image_id"`
 	Layout       string  `db:"layout"`
 	FaceCategory string  `db:"face_category"`
 }
 
-const searchCardsQuery = `SELECT hit.uuid AS matched_printing_uuid,p.uuid AS printing_uuid,
+const searchCardsQuery = `SELECT hit.uuid AS matched_printing_uuid,p.uuid AS printing_uuid,main.scryfall_id AS source_id,
  c.face_index,` + cardDisplayNameColumn + `,
  COALESCE(NULLIF(p.scryfall_id,''),main.scryfall_id) AS image_id,main.layout,ly.face_category
  FROM mtgnissa_card_printing hit
@@ -68,7 +70,7 @@ func (s *CardStore) Search(ctx context.Context, query model.SearchQuery, positio
 	if err != nil {
 		return nil, nil, err
 	}
-	items, err := readSearchCards(ctx, tx, ids)
+	items, err := readSearchCards(ctx, tx, ids, s.imageBuilder)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -220,7 +222,7 @@ func searchComparison(left exp.Expression, op string, right any) (exp.Expression
 	return nil, fmt.Errorf("unsupported comparison %q", op)
 }
 
-func readSearchCards(ctx context.Context, tx *sqlx.Tx, ids []string) ([]model.SearchCard, error) {
+func readSearchCards(ctx context.Context, tx *sqlx.Tx, ids []string, imageBuilder cardimage.Builder) ([]model.SearchCard, error) {
 	var rows []searchFaceRow
 	for start := 0; start < len(ids); start += 500 {
 		statement, args, err := sqlx.In(searchCardsQuery, ids[start:min(start+500, len(ids))])
@@ -233,10 +235,10 @@ func readSearchCards(ctx context.Context, tx *sqlx.Tx, ids []string) ([]model.Se
 		}
 		rows = append(rows, batch...)
 	}
-	return assembleSearchCards(ids, rows)
+	return assembleSearchCards(ids, rows, imageBuilder)
 }
 
-func assembleSearchCards(ids []string, rows []searchFaceRow) ([]model.SearchCard, error) {
+func assembleSearchCards(ids []string, rows []searchFaceRow, imageBuilder cardimage.Builder) ([]model.SearchCard, error) {
 	groups := groupSearchFaces(rows)
 	result := make([]model.SearchCard, 0, len(ids))
 	for _, id := range ids {
@@ -246,9 +248,9 @@ func assembleSearchCards(ids []string, rows []searchFaceRow) ([]model.SearchCard
 		}
 		name := searchDisplayName(faces)
 		main := faces[0]
-		images := model.CardImages{FrontURL: picture(main.ImageID, "front")}
+		images := model.CardImages{FrontURLs: imageBuilder.URLs(main.SourceID, main.ImageID, "front")}
 		if distinctBack(faceRow{Layout: main.Layout, FaceCategory: main.FaceCategory}) {
-			images.BackURL = picture(main.ImageID, "back")
+			images.BackURLs = imageBuilder.URLs(main.SourceID, main.ImageID, "back")
 		}
 		result = append(result, model.SearchCard{PrintingUUID: main.PrintingUUID, DisplayName: name, Images: images})
 	}
