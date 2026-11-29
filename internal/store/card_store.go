@@ -11,6 +11,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"mtgnissa/internal/appdata"
+	"mtgnissa/internal/apperror"
 	"mtgnissa/internal/model"
 )
 
@@ -156,24 +157,23 @@ func (s *CardStore) printingRefs(ctx context.Context, ids []string) (map[string]
 	return refs, nil
 }
 
-// Summary reads one main-face language printing's metadata, returning nil when none matches.
-func (s *CardStore) Summary(ctx context.Context, id string) (*model.CardSummary, error) {
+// Summary reads one main-face language printing's metadata or returns card_not_found.
+func (s *CardStore) Summary(ctx context.Context, id string) (model.CardSummary, error) {
 	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		return nil, err
+		return model.CardSummary{}, err
 	}
 	defer tx.Rollback()
 	var rows []faceRow
 	if err := tx.SelectContext(ctx, &rows, summaryQuery+" WHERE p.uuid=?", id); err != nil {
-		return nil, err
+		return model.CardSummary{}, err
 	}
-	var card *model.CardSummary
-	if len(rows) > 0 {
-		summary, _ := summarize(rows)
-		card = &summary
+	if len(rows) == 0 {
+		return model.CardSummary{}, apperror.New(apperror.CodeCardNotFound, "card printing not found or not a main-face entry")
 	}
+	card, _ := summarize(rows)
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return model.CardSummary{}, err
 	}
 	return card, nil
 }

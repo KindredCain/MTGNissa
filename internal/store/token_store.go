@@ -21,13 +21,8 @@ func NewTokenStore(db *sqlx.DB) *TokenStore {
 	return &TokenStore{db: db}
 }
 
-// Read returns the requested Token Set and all of its source faces.
-func (s *TokenStore) Read(ctx context.Context, code string) (model.TokenSet, []model.TokenFace, error) {
-	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return model.TokenSet{}, nil, err
-	}
-	defer tx.Rollback()
+// TokenSet reads Token list series metadata, including the stored series type.
+func (s *CardTx) TokenSet(ctx context.Context, code string) (model.TokenSet, error) {
 	const setQuery = `
 		SELECT s.code, s.name, s.set_type, s.released_at,
 		       COALESCE(st.name, pt.name, s.name) AS display_name
@@ -41,25 +36,24 @@ func (s *TokenStore) Read(ctx context.Context, code string) (model.TokenSet, []m
 		WHERE s.code = ?
 	`
 	var set model.TokenSet
-	if err := tx.GetContext(ctx, &set, setQuery, code); err != nil {
+	if err := s.tx.GetContext(ctx, &set, setQuery, code); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return model.TokenSet{}, nil, apperror.New(apperror.CodeSetNotFound, "set not found")
+			return model.TokenSet{}, apperror.New(apperror.CodeSetNotFound, "set not found")
 		}
-		return model.TokenSet{}, nil, err
+		return model.TokenSet{}, err
 	}
-	if set.SetType != "token" {
-		return model.TokenSet{}, nil, apperror.WithDetails(apperror.CodeValidationFailed, "set must be a token set", []apperror.Detail{{Field: "set_code", Reason: "must_be_a_token_set"}})
-	}
+	return set, nil
+}
+
+// TokenFaces reads all source faces belonging to one series.
+func (s *CardTx) TokenFaces(ctx context.Context, code string) ([]model.TokenFace, error) {
 	const facesQuery = `
 		SELECT uuid, scryfall_id, face_index, name, collector_number, layout
 		FROM mtgnissa_token WHERE set_code = ?
 	`
 	faces := make([]model.TokenFace, 0)
-	if err := tx.SelectContext(ctx, &faces, facesQuery, set.Code); err != nil {
-		return model.TokenSet{}, nil, err
+	if err := s.tx.SelectContext(ctx, &faces, facesQuery, code); err != nil {
+		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
-		return model.TokenSet{}, nil, err
-	}
-	return set, faces, nil
+	return faces, nil
 }

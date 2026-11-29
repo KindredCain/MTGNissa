@@ -8,14 +8,31 @@ import (
 
 	"mtgnissa/internal/apperror"
 	"mtgnissa/internal/model"
+	"mtgnissa/internal/store"
 )
 
 type storeStub struct {
 	err error
 }
 
-func (s storeStub) Read(context.Context, string) (model.TokenSet, []model.TokenFace, error) {
-	return model.TokenSet{Code: "TKLD"}, nil, s.err
+type readerStub struct {
+	kind       string
+	setErr     error
+	facesErr   error
+	facesReads int
+}
+
+func (s storeStub) WithCardRead(context.Context, func(*store.CardTx) error) error {
+	return s.err
+}
+
+func (s *readerStub) TokenSet(context.Context, string) (model.TokenSet, error) {
+	return model.TokenSet{Code: "TKLD", SetType: s.kind}, s.setErr
+}
+
+func (s *readerStub) TokenFaces(context.Context, string) ([]model.TokenFace, error) {
+	s.facesReads++
+	return nil, s.facesErr
 }
 
 func TestOrganizeGroupsFacesAndPreservesMissingImages(t *testing.T) {
@@ -54,12 +71,35 @@ func TestOrganizeGroupsFacesAndPreservesMissingImages(t *testing.T) {
 	}
 }
 
-func TestListReturnsEmptyItemsAndMapsErrors(t *testing.T) {
-	service := &Service{store: storeStub{}}
-	list, err := service.List(context.Background(), "TKLD")
+func TestListValidatesSeriesBeforeReadingFaces(t *testing.T) {
+	reader := &readerStub{kind: "token"}
+	list, err := readList(context.Background(), reader, "TKLD")
 	if err != nil || list.Items == nil || len(list.Items) != 0 || list.Set.Code != "TKLD" {
 		t.Fatalf("empty list = %#v, error = %v", list, err)
 	}
+	if reader.facesReads != 1 {
+		t.Fatalf("face queries=%d", reader.facesReads)
+	}
+	reader = &readerStub{kind: "expansion"}
+	_, err = readList(context.Background(), reader, "KLD")
+	var appErr *apperror.Error
+	if !errors.As(err, &appErr) || appErr.Code != apperror.CodeValidationFailed || !reflect.DeepEqual(appErr.Details, []apperror.Detail{{Field: "set_code", Reason: "must_be_a_token_set"}}) || reader.facesReads != 0 {
+		t.Fatalf("invalid series queried faces: reads=%d error=%v", reader.facesReads, err)
+	}
+	for _, original := range []error{errors.New("database unavailable"), context.Canceled, apperror.New(apperror.CodeSetNotFound, "set not found")} {
+		reader = &readerStub{setErr: original}
+		if _, err := readList(context.Background(), reader, "TKLD"); err != original || reader.facesReads != 0 {
+			t.Fatalf("set error=%v face queries=%d", err, reader.facesReads)
+		}
+		reader = &readerStub{kind: "token", facesErr: original}
+		if _, err := readList(context.Background(), reader, "TKLD"); err != original {
+			t.Fatalf("face error=%v", err)
+		}
+	}
+}
+
+func TestListMapsErrors(t *testing.T) {
+	service := &Service{}
 	for _, code := range []apperror.Code{apperror.CodeSetNotFound, apperror.CodeInvalidRequest} {
 		original := apperror.New(code, "safe error")
 		service.store = storeStub{err: original}
@@ -68,7 +108,7 @@ func TestListReturnsEmptyItemsAndMapsErrors(t *testing.T) {
 		}
 	}
 	service.store = storeStub{err: errors.New("private database failure")}
-	_, err = service.List(context.Background(), "TKLD")
+	_, err := service.List(context.Background(), "TKLD")
 	var appErr *apperror.Error
 	if !errors.As(err, &appErr) || appErr.Code != apperror.CodeDependencyUnavailable || appErr.Message != "card data is temporarily unavailable" {
 		t.Fatalf("database error was not mapped safely: %v", err)

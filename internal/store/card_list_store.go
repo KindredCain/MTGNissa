@@ -35,41 +35,38 @@ const setFacesQuery = `SELECT c.uuid AS face_uuid,` + cardFaceSummaryColumns + `
  LEFT JOIN card_translation ct ON ct.card_id=c.uuid
  WHERE c.set_code=?`
 
-// List reads the complete lightweight list for one ordinary series and language.
-func (s *CardStore) List(ctx context.Context, code, language, query string) (model.CardList, error) {
-	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return model.CardList{}, err
-	}
-	defer tx.Rollback()
+// CardSet reads the ordinary-card list's series metadata and type.
+func (s *CardTx) CardSet(ctx context.Context, code string) (model.SetRef, string, error) {
 	var set setRow
-	err = tx.GetContext(ctx, &set, `SELECT s.code, s.name, s.set_type, s.released_at,
+	err := s.tx.GetContext(ctx, &set, `SELECT s.code, s.name, s.set_type, s.released_at,
  COALESCE((SELECT MIN(NULLIF(TRIM(st.name),'')) FROM set_translation st WHERE st.code=s.code),s.name) AS display_name
  FROM mtgnissa_set s WHERE s.code=?`, code)
 	if errors.Is(err, sql.ErrNoRows) {
-		return model.CardList{}, apperror.New(apperror.CodeSetNotFound, "set not found")
+		return model.SetRef{}, "", apperror.New(apperror.CodeSetNotFound, "set not found")
 	}
 	if err != nil {
-		return model.CardList{}, err
+		return model.SetRef{}, "", err
 	}
-	if set.Kind == "token" {
-		return model.CardList{}, apperror.WithDetails(apperror.CodeValidationFailed, "use the tokens endpoint for token sets", []apperror.Detail{{Field: "set_code", Reason: "must_be_a_normal_set"}})
-	}
+	return model.SetRef{Code: set.Code, Name: set.Name, DisplayName: set.DisplayName, ReleasedAt: set.ReleasedAt}, set.Kind, nil
+}
+
+// CardLanguage reads language dictionary metadata, returning nil when none matches.
+func (s *CardTx) CardLanguage(ctx context.Context, language string) (*model.Language, error) {
 	var lang languageRow
-	if err := tx.GetContext(ctx, &lang, "SELECT code, sort_order FROM scryfall_language WHERE code=?", language); err != nil {
+	if err := s.tx.GetContext(ctx, &lang, "SELECT code, sort_order FROM scryfall_language WHERE code=?", language); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return model.CardList{}, apperror.WithDetails(apperror.CodeValidationFailed, "unknown language", []apperror.Detail{{Field: "language", Reason: "unknown_language"}})
+			return nil, nil
 		}
-		return model.CardList{}, err
+		return nil, err
 	}
-	items, err := readSetSummaries(ctx, tx, set, lang, query)
-	if err != nil {
-		return model.CardList{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return model.CardList{}, err
-	}
-	return model.CardList{Set: model.SetRef{Code: set.Code, Name: set.Name, DisplayName: set.DisplayName, ReleasedAt: set.ReleasedAt}, Language: model.Language{Code: lang.Code, SortOrder: lang.SortOrder}, Items: items}, nil
+	return &model.Language{Code: lang.Code, SortOrder: lang.SortOrder}, nil
+}
+
+// SetCards reads the complete lightweight printings for a series and language.
+func (s *CardTx) SetCards(ctx context.Context, set model.SetRef, language model.Language, query string) ([]model.CardSummary, error) {
+	return readSetSummaries(ctx, s.tx,
+		setRow{Code: set.Code, Name: set.Name, DisplayName: set.DisplayName, ReleasedAt: set.ReleasedAt},
+		languageRow{Code: language.Code, SortOrder: language.SortOrder}, query)
 }
 
 func readSetSummaries(ctx context.Context, tx *sqlx.Tx, set setRow, language languageRow, name string) ([]model.CardSummary, error) {

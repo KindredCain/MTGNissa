@@ -43,7 +43,16 @@ func (s *AppTransactions) WithAppRead(ctx context.Context, fn func(*AppTx) error
 
 // WithCardRead commits service-defined reads against one repeatable-read snapshot.
 func (s *CardStore) WithCardRead(ctx context.Context, fn func(*CardTx) error) error {
-	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return withCardRead(ctx, s.db, fn)
+}
+
+// WithCardRead commits Token queries against one service-defined read-only snapshot.
+func (s *TokenStore) WithCardRead(ctx context.Context, fn func(*CardTx) error) error {
+	return withCardRead(ctx, s.db, fn)
+}
+
+func withCardRead(ctx context.Context, db *sqlx.DB, fn func(*CardTx) error) error {
+	tx, err := db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return err
 	}

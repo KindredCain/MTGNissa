@@ -22,8 +22,10 @@ type Service struct {
 	intents *idempotency.Cache
 }
 
-type summaryReader interface {
-	Summary(context.Context, string) (*model.CardSummary, error)
+type listReader interface {
+	CardSet(context.Context, string) (model.SetRef, string, error)
+	CardLanguage(context.Context, string) (*model.Language, error)
+	SetCards(context.Context, model.SetRef, model.Language, string) ([]model.CardSummary, error)
 }
 
 // NewService creates a service using separate Card DB and App DB stores.
@@ -33,8 +35,39 @@ func NewService(cards *store.CardStore, app *store.AppTransactions, intents *ide
 
 // List returns a complete ordinary Set list in one selected printing language.
 func (s *Service) List(ctx context.Context, code, language, query string) (model.CardList, error) {
-	list, err := s.cards.List(ctx, code, language, query)
-	return list, safeError(err)
+	var list model.CardList
+	err := s.cards.WithCardRead(ctx, func(tx *store.CardTx) error {
+		var err error
+		list, err = readList(ctx, tx, code, language, query)
+		return err
+	})
+	if err != nil {
+		return model.CardList{}, safeError(err)
+	}
+	return list, nil
+}
+
+func readList(ctx context.Context, reader listReader, code, language, query string) (model.CardList, error) {
+	set, kind, err := reader.CardSet(ctx, code)
+	if err != nil {
+		return model.CardList{}, err
+	}
+	if kind == "token" {
+		return model.CardList{}, apperror.WithDetails(apperror.CodeValidationFailed, "use the tokens endpoint for token sets", []apperror.Detail{{Field: "set_code", Reason: "must_be_a_normal_set"}})
+	}
+	lang, err := reader.CardLanguage(ctx, language)
+	if err != nil {
+		return model.CardList{}, err
+	}
+	if lang == nil {
+		return model.CardList{}, apperror.WithDetails(apperror.CodeValidationFailed, "unknown language", []apperror.Detail{{Field: "language", Reason: "unknown_language"}})
+	}
+	items, err := reader.SetCards(ctx, set, *lang, query)
+	if err != nil {
+		return model.CardList{}, err
+	}
+	list := model.CardList{Set: set, Language: *lang, Items: items}
+	return list, nil
 }
 
 // Preview returns the face text needed by an ordinary card tooltip.
@@ -65,7 +98,7 @@ func (s *Service) Adjust(ctx context.Context, id, finish string, delta int, key 
 	}
 	fingerprint := fmt.Sprintf("POST /api/v1/cards/%s/collection_adjustments|%s|%d", id, finish, delta)
 	deduplicated, err := s.intents.Do(ctx, key, fingerprint, func() error {
-		card, err := readSummary(ctx, s.cards, id)
+		card, err := s.cards.Summary(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -89,7 +122,7 @@ func (s *Service) Adjust(ctx context.Context, id, finish string, delta int, key 
 	if err != nil {
 		return model.CollectionState{}, false, safeError(err)
 	}
-	card, err := readSummary(ctx, s.cards, id)
+	card, err := s.cards.Summary(ctx, id)
 	if err != nil {
 		return model.CollectionState{}, deduplicated, safeError(err)
 	}
@@ -106,7 +139,7 @@ func (s *Service) Adjust(ctx context.Context, id, finish string, delta int, key 
 func (s *Service) SetWishlist(ctx context.Context, id string, included bool, key string) (model.CardSummary, bool, bool, error) {
 	fingerprint := fmt.Sprintf("POST /api/v1/cards/%s/wishlist_state|%t", id, included)
 	deduplicated, err := s.intents.Do(ctx, key, fingerprint, func() error {
-		card, err := readSummary(ctx, s.cards, id)
+		card, err := s.cards.Summary(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -126,7 +159,7 @@ func (s *Service) SetWishlist(ctx context.Context, id string, included bool, key
 	if err != nil {
 		return model.CardSummary{}, false, false, safeError(err)
 	}
-	card, err := readSummary(ctx, s.cards, id)
+	card, err := s.cards.Summary(ctx, id)
 	if err != nil {
 		return model.CardSummary{}, false, deduplicated, safeError(err)
 	}
@@ -137,17 +170,6 @@ func (s *Service) SetWishlist(ctx context.Context, id string, included bool, key
 		return err
 	})
 	return card, current, deduplicated, safeError(err)
-}
-
-func readSummary(ctx context.Context, reader summaryReader, id string) (model.CardSummary, error) {
-	card, err := reader.Summary(ctx, id)
-	if err != nil {
-		return model.CardSummary{}, err
-	}
-	if card == nil {
-		return model.CardSummary{}, apperror.New(apperror.CodeCardNotFound, "card printing not found or not a main-face entry")
-	}
-	return *card, nil
 }
 
 func safeError(err error) error {

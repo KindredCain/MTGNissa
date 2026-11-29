@@ -11,48 +11,81 @@ import (
 	"mtgnissa/internal/model"
 )
 
-type summaryReaderStub struct {
-	card *model.CardSummary
-	err  error
-	ids  []string
+type listReaderStub struct {
+	kind     string
+	language *model.Language
+	items    []model.CardSummary
+	failure  string
+	err      error
+	calls    []string
 }
 
-func (s *summaryReaderStub) Summary(_ context.Context, id string) (*model.CardSummary, error) {
-	s.ids = append(s.ids, id)
-	return s.card, s.err
+func (s *listReaderStub) CardSet(_ context.Context, code string) (model.SetRef, string, error) {
+	s.calls = append(s.calls, "set")
+	if s.failure == "set" {
+		return model.SetRef{}, "", s.err
+	}
+	return model.SetRef{Code: code}, s.kind, nil
 }
 
-func TestReadSummaryHandlesMissingDataAndPreservesQueryErrors(t *testing.T) {
-	queryErr := errors.New("database unavailable")
+func (s *listReaderStub) CardLanguage(context.Context, string) (*model.Language, error) {
+	s.calls = append(s.calls, "language")
+	if s.failure == "language" {
+		return nil, s.err
+	}
+	return s.language, nil
+}
+
+func (s *listReaderStub) SetCards(context.Context, model.SetRef, model.Language, string) ([]model.CardSummary, error) {
+	s.calls = append(s.calls, "cards")
+	if s.failure == "cards" {
+		return nil, s.err
+	}
+	return s.items, nil
+}
+
+func TestListValidatesSeriesAndLanguageBeforeReadingCards(t *testing.T) {
 	for _, test := range []struct {
-		name string
-		card *model.CardSummary
-		err  error
+		name     string
+		kind     string
+		language *model.Language
+		items    []model.CardSummary
+		field    string
+		reason   string
+		calls    []string
 	}{
-		{name: "found", card: &model.CardSummary{PrintingUUID: "printing", Name: "Card"}},
-		{name: "missing"},
-		{name: "query_error", err: queryErr},
-		{name: "canceled", err: context.Canceled},
+		{name: "token_set", kind: "token", field: "set_code", reason: "must_be_a_normal_set", calls: []string{"set"}},
+		{name: "unknown_language", kind: "expansion", field: "language", reason: "unknown_language", calls: []string{"set", "language"}},
+		{name: "cards", kind: "expansion", language: &model.Language{Code: "en", SortOrder: 1}, items: []model.CardSummary{{PrintingUUID: "printing"}}, calls: []string{"set", "language", "cards"}},
+		{name: "known_language_without_printings", kind: "expansion", language: &model.Language{Code: "ja"}, items: []model.CardSummary{}, calls: []string{"set", "language", "cards"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			reader := &summaryReaderStub{card: test.card, err: test.err}
-			card, err := readSummary(context.Background(), reader, "printing")
-			if !reflect.DeepEqual(reader.ids, []string{"printing"}) {
-				t.Fatalf("summary queries=%v", reader.ids)
+			reader := &listReaderStub{kind: test.kind, language: test.language, items: test.items}
+			list, err := readList(context.Background(), reader, "SET", "en", "name")
+			if !reflect.DeepEqual(reader.calls, test.calls) {
+				t.Fatalf("queries=%v want=%v", reader.calls, test.calls)
 			}
-			if test.err != nil {
-				if !errors.Is(err, test.err) {
-					t.Fatalf("query error was replaced: %v", err)
-				}
-			} else if test.card == nil {
+			if test.field != "" {
 				var appErr *apperror.Error
-				if !errors.As(err, &appErr) || appErr.Code != apperror.CodeCardNotFound {
-					t.Fatalf("missing summary error=%v", err)
+				if !errors.As(err, &appErr) || appErr.Code != apperror.CodeValidationFailed || !reflect.DeepEqual(appErr.Details, []apperror.Detail{{Field: test.field, Reason: test.reason}}) {
+					t.Fatalf("validation error=%v", err)
 				}
-			} else if err != nil || !reflect.DeepEqual(card, *test.card) {
-				t.Fatalf("summary=%+v error=%v", card, err)
+			} else if err != nil || list.Set.Code != "SET" || list.Language != *test.language || !reflect.DeepEqual(list.Items, test.items) {
+				t.Fatalf("list=%+v error=%v", list, err)
 			}
 		})
+	}
+}
+
+func TestListPreservesReadErrorsAndStopsFollowingQueries(t *testing.T) {
+	for _, failure := range []string{"set", "language", "cards"} {
+		for _, original := range []error{errors.New("database unavailable"), context.Canceled, apperror.New(apperror.CodeSetNotFound, "set not found")} {
+			reader := &listReaderStub{kind: "expansion", language: &model.Language{Code: "en"}, failure: failure, err: original}
+			list, err := readList(context.Background(), reader, "SET", "en", "")
+			if !errors.Is(err, original) || list.Items != nil || reader.calls[len(reader.calls)-1] != failure {
+				t.Fatalf("failure=%s list=%+v calls=%v error=%v", failure, list, reader.calls, err)
+			}
+		}
 	}
 }
 

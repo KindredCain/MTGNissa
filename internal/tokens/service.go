@@ -13,7 +13,12 @@ import (
 )
 
 type tokenStore interface {
-	Read(context.Context, string) (model.TokenSet, []model.TokenFace, error)
+	WithCardRead(context.Context, func(*store.CardTx) error) error
+}
+
+type tokenReader interface {
+	TokenSet(context.Context, string) (model.TokenSet, error)
+	TokenFaces(context.Context, string) ([]model.TokenFace, error)
 }
 
 // Service organizes Token faces into naturally ordered printing summaries.
@@ -28,13 +33,33 @@ func NewService(store *store.TokenStore) *Service {
 
 // List returns all printings in the requested Token Set without pagination.
 func (s *Service) List(ctx context.Context, code string) (model.TokenList, error) {
-	set, faces, err := s.store.Read(ctx, code)
+	var list model.TokenList
+	err := s.store.WithCardRead(ctx, func(tx *store.CardTx) error {
+		var err error
+		list, err = readList(ctx, tx, code)
+		return err
+	})
 	if err != nil {
 		var appErr *apperror.Error
 		if errors.As(err, &appErr) {
 			return model.TokenList{}, err
 		}
 		return model.TokenList{}, apperror.Wrap(apperror.CodeDependencyUnavailable, "card data is temporarily unavailable", err)
+	}
+	return list, nil
+}
+
+func readList(ctx context.Context, reader tokenReader, code string) (model.TokenList, error) {
+	set, err := reader.TokenSet(ctx, code)
+	if err != nil {
+		return model.TokenList{}, err
+	}
+	if set.SetType != "token" {
+		return model.TokenList{}, apperror.WithDetails(apperror.CodeValidationFailed, "set must be a token set", []apperror.Detail{{Field: "set_code", Reason: "must_be_a_token_set"}})
+	}
+	faces, err := reader.TokenFaces(ctx, set.Code)
+	if err != nil {
+		return model.TokenList{}, err
 	}
 	return model.TokenList{Set: set, Items: organize(faces)}, nil
 }
